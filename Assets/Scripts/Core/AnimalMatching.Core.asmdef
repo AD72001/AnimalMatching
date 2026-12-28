@@ -1,0 +1,6 @@
+{
+    "name": "AnimalMatching.Core",
+    "rootNamespace": "AnimalMatching.Core",
+    "references": [],
+    "autoReferenced": true
+}

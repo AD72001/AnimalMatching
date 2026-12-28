@@ -1,658 +1,626 @@
-// Match Three Game Board Logic.
+// Shows the board and plays the moves of the player.
 
-// The goal is to match three or more tiles together to earn points. A goal is set at the beginning of the stage.
-// The game is lost when the player run out of moves without achieving the goal.
+// The rules (matches, power-ups, falling) are in BoardModel. This class asks it what happens and animates the result.
+// A move is a chain of steps: clear the matches -> let the pieces fall -> look for new matches, until nothing is left.
 
-using System.Collections.Generic;
-using UnityEngine;
-using System.Linq;
 using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using AnimalMatching.Core;
 using DG.Tweening;
-using System.Threading.Tasks;
-using UnityEngine.SceneManagement;
+using UnityEngine;
+using UnityEngine.UI;
 
 public sealed class Board : MonoBehaviour
 {
-    public static Board Instance { get; private set; }
+    private const float CellSize = 100; // in the space of the content, which is scaled to fit the screen.
+    private const float FrameWidth = 14;
+    private const float SwapDuration = 0.18f;
+    private const float HintDelay = 5;
 
-    [SerializeField] private AudioClip popSound;
-    [SerializeField] private AudioSource audioSource;
-    public static int move; // number of moves.
-    public static int goal; // goal of the stage.
-    public static bool hasNextMove = false;
+    private static readonly string[] Praises = { "GOOD!", "GREAT!", "AMAZING!", "UNBELIEVABLE!" };
 
-    public Row[] rows;
-    public Tile[,] Tiles { get; private set; }
+    [SerializeField] private Tile tilePrefab;
+    [SerializeField] private BoardEffects effects;
 
-    public int width => Tiles.GetLength(0);
-    public int height => Tiles.GetLength(1);
+    [Header("Layers, from back to front")]
+    [SerializeField] private RectTransform content;
+    [SerializeField] private BoardInput input;
+    [SerializeField] private RectTransform frameLayer;
+    [SerializeField] private RectTransform cellLayer;
+    [SerializeField] private RectTransform pieceLayer;
 
-    private readonly List<Tile> _selection = new List<Tile>(); // contains tiles that are currently selected.
-    private const float TweenDuration = 0.25f;
+    [Header("Cells")]
+    [SerializeField] private Sprite cellSprite;
+    [SerializeField] private Color frameColor;
+    [SerializeField] private Color lightCellColor;
+    [SerializeField] private Color darkCellColor;
+    [SerializeField] private Sprite[] grassSprites; // one per layer left.
+    [SerializeField] private Sprite[] crateSprites; // one per hit left.
+    [SerializeField] private Color crateTint;
+    [SerializeField] private Color grassTint;
 
-    private void Awake() => Instance = this;
+    private readonly Dictionary<Piece, Tile> _views = new Dictionary<Piece, Tile>();
+    private readonly Stack<Tile> _unusedViews = new Stack<Tile>();
+    private readonly Dictionary<Vector2Int, Image> _grass = new Dictionary<Vector2Int, Image>();
+    private readonly Dictionary<Vector2Int, Image> _crates = new Dictionary<Vector2Int, Image>();
 
-    private bool _isProgressing = false; // Return true when the swapping action is being performed.
+    private LevelSession _session;
+    private Vector2Int? _selected;
+    private Move? _hint;
+    private float _idleTime;
+    private bool _isBusy; // true while an action (swap, clear, shuffle) is being performed.
 
-    private bool _firstShuffle = true;
+    public event Action MoveUsed;
+    public event Action<ClearStep> StepResolved;
+    public event Action Settled; // everything has stopped after an action.
+    public event Action TargetPicked; // the hammer was used.
 
-    // Creates a random new board, if the new board doesn't contain any legit move then shuffle the board.
-    private void Start()
+    // The player can only play while this is on.
+    public bool IsInputEnabled { get; set; }
+
+    // While this is on, the next tap smashes a cell.
+    public bool IsTargeting { get; private set; }
+
+    public bool IsReady => IsInputEnabled && !_isBusy;
+
+    public Sprite GrassSprite => grassSprites[0];
+    public Sprite CrateSprite => crateSprites[0];
+
+    private BoardModel Model => _session.Board;
+
+    private void Awake()
     {
-        // GameObject.FindGameObjectWithTag("BGM").GetComponent<BGMusic>().PlayMusic();
+        DOTween.SetTweensCapacity(800, 200); // a large board animates a lot at once.
 
-        Tiles = new Tile[rows.Max(row => row.tiles.Length), rows.Length];
-
-        Tiles = Shuffle();
-
-        _firstShuffle = false;
-
-        CheckForNextMove(Tiles);
-
-        if (!CheckForNextMove(Tiles) || CanPop())
-        {
-            while (!CheckForNextMove(Tiles) || CanPop()) {
-                Debug.Log("Shuffle at the start");
-                Tiles = Shuffle();
-            }
-        }
-
-        move = MoveCounter.Instance.Move;
-        goal = Goal.Instance.GoalScore;
+        input.Tapped += OnTapped;
+        input.Swiped += OnSwiped;
     }
 
-    // The function to shuffle the board. Doesn't shuffle the tiles with a special item.
-    // Returns the board as a list of tiles.
-    public Tile[,] Shuffle() 
-    {
-        Tiles = new Tile[rows.Max(row => row.tiles.Length), rows.Length];
+    // ---------------------------------------------------------------- Setup
 
-        for (var y = 0; y < height; y++)
+    public void Setup(LevelSession session)
+    {
+        _session = session;
+        content.sizeDelta = new Vector2(Model.Width, Model.Height) * CellSize;
+
+        foreach (var p in Model.Positions())
         {
-            for (var x = 0; x < width; x++) 
+            var cell = Model[p];
+            if (cell.IsHole) continue;
+
+            // The frames of neighboring cells overlap, together they are the outline of the board.
+            CreateImage("Frame", frameLayer, p, cellSprite, frameColor, CellSize + FrameWidth * 2);
+            CreateImage("Cell", cellLayer, p, cellSprite, (p.x + p.y) % 2 == 0 ? lightCellColor : darkCellColor, CellSize);
+
+            if (cell.Grass > 0) _grass[p] = CreateImage("Grass", cellLayer, p, grassSprites[cell.Grass - 1], Color.white, 98);
+            if (cell.Crate > 0) _crates[p] = CreateImage("Crate", cellLayer, p, crateSprites[cell.Crate - 1], Color.white, 98);
+
+            if (cell.Piece != null) CreateView(cell.Piece, PositionOf(p));
+        }
+
+        Fit();
+    }
+
+    // The pieces drop in from the top, one row after another.
+    public IEnumerator PlayIntro()
+    {
+        var delays = 0f;
+
+        foreach (var p in Model.Positions().Where(p => Model[p].Piece != null))
+        {
+            var view = _views[Model[p].Piece];
+            var delay = (Model.Height - 1 - p.y) * 0.05f + p.x * 0.015f;
+
+            view.SetAlpha(0);
+            view.Rect.anchoredPosition = PositionOf(p) + Vector2.up * 350;
+            DOTween.Sequence().SetLink(view.gameObject).SetTarget(view.Rect)
+                .AppendInterval(delay)
+                .Append(view.MoveTo(PositionOf(p), 0.32f).SetEase(Ease.InQuad))
+                .Join(DOVirtual.Float(0, 1, 0.15f, view.SetAlpha))
+                .AppendCallback(view.Land);
+
+            delays = Mathf.Max(delays, delay);
+        }
+
+        yield return new WaitForSeconds(delays + 0.45f);
+    }
+
+    private Image CreateImage(string objectName, Transform parent, Vector2Int p, Sprite sprite, Color color, float size)
+    {
+        var image = new GameObject(objectName, typeof(Image)).GetComponent<Image>();
+        image.transform.SetParent(parent, false);
+        image.rectTransform.sizeDelta = Vector2.one * size;
+        image.rectTransform.anchoredPosition = PositionOf(p);
+        image.sprite = sprite;
+        image.color = color;
+        image.raycastTarget = false;
+        return image;
+    }
+
+    private Tile CreateView(Piece piece, Vector2 position)
+    {
+        var view = _unusedViews.Count > 0 ? _unusedViews.Pop() : Instantiate(tilePrefab, pieceLayer);
+        view.Show(piece, position);
+        _views[piece] = view;
+        return view;
+    }
+
+    private void ReleaseView(Tile view)
+    {
+        view.StopAnimations();
+        view.gameObject.SetActive(false);
+        _unusedViews.Push(view);
+    }
+
+    private Vector2 PositionOf(Vector2 p) =>
+        new Vector2(p.x - (Model.Width - 1) / 2f, (Model.Height - 1) / 2f - p.y) * CellSize;
+
+    private Vector2Int CellAt(Vector2 position) => new Vector2Int(
+        Mathf.FloorToInt(position.x / CellSize + Model.Width / 2f),
+        Mathf.FloorToInt(Model.Height / 2f - position.y / CellSize));
+
+    public Vector3 WorldPositionOf(Vector2 p) => content.TransformPoint(PositionOf(p));
+
+    // Scales the board to the largest size that fits in its area.
+    private void Fit()
+    {
+        if (_session == null) return;
+
+        var area = ((RectTransform)transform).rect.size;
+        var size = content.sizeDelta + Vector2.one * (FrameWidth * 2);
+        var scale = Mathf.Min(area.x / size.x, area.y / size.y, 1.1f);
+
+        if (scale <= 0) return;
+
+        content.localScale = Vector3.one * scale;
+        effects.CellSize = CellSize * scale;
+    }
+
+    private void OnRectTransformDimensionsChange() => Fit();
+
+    // ---------------------------------------------------------------- Input
+
+    private void OnTapped(Vector2 position)
+    {
+        StopHint();
+        if (!IsReady) return;
+
+        var p = CellAt(position);
+        if (!Model.Contains(p)) return;
+
+        if (IsTargeting)
+        {
+            if (Model[p].Piece == null && Model[p].Crate == 0) return;
+
+            IsTargeting = false;
+            TargetPicked?.Invoke();
+            StartCoroutine(SmashRoutine(p));
+            return;
+        }
+
+        if (Model[p].Piece == null)
+        {
+            Select(null);
+        }
+        else if (_selected == p)
+        {
+            // Tapping a power-up twice detonates it.
+            Select(null);
+            if (Model[p].Piece.IsSpecial) StartCoroutine(DetonateRoutine(p));
+        }
+        else if (_selected.HasValue && Model.CanSwap(_selected.Value, p))
+        {
+            var from = _selected.Value;
+            Select(null);
+            StartCoroutine(SwapRoutine(from, p));
+        }
+        else
+        {
+            Select(p);
+        }
+    }
+
+    private void OnSwiped(Vector2 position, Vector2Int direction)
+    {
+        StopHint();
+        if (!IsReady || IsTargeting) return;
+
+        Select(null);
+
+        var p = CellAt(position);
+        if (Model.CanSwap(p, p + direction)) StartCoroutine(SwapRoutine(p, p + direction));
+    }
+
+    private void Select(Vector2Int? p)
+    {
+        if (_selected.HasValue && Model[_selected.Value].Piece != null) ViewAt(_selected.Value).SetSelected(false);
+
+        _selected = p;
+
+        if (p.HasValue) ViewAt(p.Value).SetSelected(true);
+    }
+
+    private Tile ViewAt(Vector2Int p) => _views[Model[p].Piece];
+
+    public void SetTargeting(bool isOn)
+    {
+        StopHint();
+        Select(null);
+        IsTargeting = isOn;
+    }
+
+    // Shows a possible move when the player doesn't do anything for some time.
+    private void Update()
+    {
+        if (!IsReady || IsTargeting || _selected.HasValue || _hint.HasValue)
+        {
+            _idleTime = 0;
+            return;
+        }
+
+        _idleTime += Time.deltaTime;
+        if (_idleTime < HintDelay) return;
+
+        _hint = _session.FindBestMove();
+        if (!_hint.HasValue) return;
+
+        var direction = PositionOf(_hint.Value.B) - PositionOf(_hint.Value.A);
+
+        ViewAt(_hint.Value.A).PlayHint(direction / CellSize);
+        if (!_hint.Value.IsTap) ViewAt(_hint.Value.B).PlayHint(-direction / CellSize);
+    }
+
+    private void StopHint()
+    {
+        _idleTime = 0;
+        if (!_hint.HasValue) return;
+
+        ViewAt(_hint.Value.A).StopHint();
+        ViewAt(_hint.Value.B).StopHint();
+        _hint = null;
+    }
+
+    // ---------------------------------------------------------------- Actions
+
+    private IEnumerator SwapRoutine(Vector2Int a, Vector2Int b)
+    {
+        _isBusy = true;
+
+        var viewA = ViewAt(a);
+        var viewB = ViewAt(b);
+        var step = Model.Swap(a, b);
+
+        if (step == null)
+        {
+            var offset = (PositionOf(b) - PositionOf(a)) * 0.3f;
+
+            Sfx.Play(SfxId.Invalid);
+            viewA.Bump(offset);
+            yield return viewB.Bump(-offset).WaitForCompletion();
+
+            _isBusy = false;
+            yield break;
+        }
+
+        Sfx.Play(SfxId.Swap);
+        viewA.Rect.SetAsLastSibling(); // the piece that the player moves is on top.
+        viewB.MoveTo(PositionOf(a), SwapDuration);
+        yield return viewA.MoveTo(PositionOf(b), SwapDuration).WaitForCompletion();
+
+        yield return PlayMove(step);
+    }
+
+    private IEnumerator DetonateRoutine(Vector2Int p)
+    {
+        _isBusy = true;
+        yield return PlayMove(Model.Detonate(p));
+    }
+
+    private IEnumerator PlayMove(ClearStep step)
+    {
+        _session.UseMove();
+        MoveUsed?.Invoke();
+
+        yield return Resolve(step);
+        yield return Settle();
+    }
+
+    // The hammer doesn't cost a move.
+    private IEnumerator SmashRoutine(Vector2Int p)
+    {
+        _isBusy = true;
+        yield return effects.Hammer(WorldPositionOf(p)).WaitForCompletion();
+        yield return Resolve(Model.Smash(p));
+        yield return Settle();
+    }
+
+    public void PlayShuffle()
+    {
+        StopHint();
+        Select(null);
+        StartCoroutine(ShuffleBoosterRoutine());
+    }
+
+    private IEnumerator ShuffleBoosterRoutine()
+    {
+        _isBusy = true;
+        yield return ShuffleRoutine();
+        yield return Settle();
+    }
+
+    private IEnumerator Settle()
+    {
+        // Shuffle the board when there is no possible move left.
+        if (!_session.IsWon && !_session.IsLost && !Model.HasMove())
+        {
+            effects.Message("NO MOVES!", 0.7f);
+            yield return new WaitForSeconds(0.9f);
+            yield return ShuffleRoutine();
+        }
+
+        _isBusy = false;
+        Settled?.Invoke();
+    }
+
+    private IEnumerator ShuffleRoutine()
+    {
+        Sfx.Play(SfxId.Shuffle);
+
+        foreach (var view in _views.Values) view.MoveTo(view.Rect.anchoredPosition * 0.25f, 0.25f).SetEase(Ease.InBack);
+        yield return new WaitForSeconds(0.27f);
+
+        Model.Shuffle();
+
+        foreach (var p in Model.Positions().Where(p => Model[p].Piece != null))
+        {
+            ViewAt(p).SetPiece(Model[p].Piece); // a shuffle can change the color.
+            ViewAt(p).MoveTo(PositionOf(p), 0.35f).SetEase(Ease.OutBack);
+        }
+
+        yield return new WaitForSeconds(0.4f);
+    }
+
+    // The moves that are left turn into rockets, then every power-up is detonated.
+    public IEnumerator PlayFinale()
+    {
+        _isBusy = true;
+
+        var kinds = Enumerable.Range(0, _session.MovesLeft).Select(_ => Model.RandomRocket());
+        var conversions = Model.ConvertRandom(kinds);
+
+        foreach (var conversion in conversions)
+        {
+            _session.UseMove();
+            MoveUsed?.Invoke();
+            ShowConversion(conversion);
+            yield return new WaitForSeconds(0.09f);
+        }
+
+        while (_session.MovesLeft > 0) // more moves than pieces.
+        {
+            _session.UseMove();
+            MoveUsed?.Invoke();
+        }
+
+        yield return new WaitForSeconds(0.25f);
+
+        for (var step = Model.DetonateAll(); step != null; step = Model.DetonateAll()) yield return Resolve(step, false);
+
+        _isBusy = false;
+    }
+
+    // ---------------------------------------------------------------- Steps
+
+    private IEnumerator Resolve(ClearStep step, bool praise = true)
+    {
+        var cascade = 0;
+
+        while (step != null)
+        {
+            cascade++;
+
+            _session.Apply(step);
+            StepResolved?.Invoke(step);
+
+            yield return PlayClear(step, cascade);
+            yield return PlayFall(Model.Fall());
+
+            step = Model.ResolveCascade();
+        }
+
+        if (praise && cascade >= 3) effects.Message(Praises[Mathf.Min(cascade - 3, Praises.Length - 1)]);
+    }
+
+    private IEnumerator PlayClear(ClearStep step, int cascade)
+    {
+        foreach (var blast in step.Blasts) After(blast.Delay, () => ShowBlast(blast));
+        foreach (var conversion in step.Conversions) After(conversion.Delay, () => ShowConversion(conversion));
+        foreach (var hit in step.Grass) After(hit.Delay, () => ShowHit(hit, _grass, grassSprites, grassTint));
+
+        foreach (var hit in step.Crates)
+        {
+            After(hit.Delay, () =>
             {
-                var tile = rows[y].tiles[x];
-
-                tile.x = x;
-                tile.y = y;
-
-                if (tile.Item != null && tile.Item.type != "Ordinary" && _firstShuffle == false)
-                    continue;
-                tile.Item = ItemDatabase.Items[UnityEngine.Random.Range(0, 4)];
-
-                Tiles[x, y] = tile;
-            }  
+                Sfx.Play(SfxId.Crate, UnityEngine.Random.Range(0.9f, 1.1f));
+                ShowHit(hit, _crates, crateSprites, crateTint);
+            });
         }
 
-        return Tiles;
+        foreach (var cleared in step.Cleared)
+        {
+            var view = _views[cleared.Piece];
+            _views.Remove(cleared.Piece);
+
+            var reward = step.Created.FindIndex(created => created.Sources.Contains(cleared.Position));
+
+            // The pieces of a match merge into the power-up they create.
+            if (reward >= 0) After(cleared.Delay, () => Merge(view, PositionOf(step.Created[reward].Position)));
+            else After(cleared.Delay, () => Clear(view, cleared.Piece));
+        }
+
+        if (step.Blasts.Count == 0) Sfx.Play(SfxId.Match, 1 + 0.12f * Mathf.Min(cascade - 1, 8));
+
+        if (step.Cleared.Count > 0)
+        {
+            var center = step.Cleared.Aggregate(Vector2.zero, (sum, cleared) => sum + cleared.Position) / step.Cleared.Count;
+            effects.Score(WorldPositionOf(center), step.Score, cascade);
+        }
+
+        yield return new WaitForSeconds(step.Duration + 0.17f);
+
+        foreach (var created in step.Created)
+        {
+            CreateView(created.Piece, PositionOf(created.Position)).Appear();
+            effects.Sparkle(WorldPositionOf(created.Position));
+        }
+
+        if (step.Created.Count > 0)
+        {
+            Sfx.Play(SfxId.Create);
+            yield return new WaitForSeconds(0.15f);
+        }
     }
 
-    // Check if the board contains any move. Shuffle the board in case of no move possible left.
-    public void Update()
+    private void After(float delay, TweenCallback action)
     {
-        if (!CheckForNextMove(Tiles))
+        if (delay <= 0) action();
+        else DOVirtual.DelayedCall(delay, action, false).SetLink(gameObject);
+    }
+
+    private void Clear(Tile view, Piece piece)
+    {
+        effects.Burst(view.Rect.position, ItemDatabase.ItemOf(piece).tint);
+        view.Disappear().OnComplete(() => ReleaseView(view));
+    }
+
+    private void Merge(Tile view, Vector2 target) =>
+        view.MoveTo(target, 0.16f).SetEase(Ease.InQuad).OnComplete(() => ReleaseView(view));
+
+    private void ShowConversion(Conversion conversion)
+    {
+        // The piece may already be gone when a power-up was hit by another one.
+        if (!_views.TryGetValue(conversion.Piece, out var view)) view = null;
+
+        if (view != null)
         {
-            CreateNewBoard();
+            view.SetPiece(conversion.Piece);
+            view.Punch();
         }
 
-        // Switch to Game Over scene
-        if (move <= 0 && !_isProgressing)
-        {
-            Debug.Log("You Lose!");
-            SceneManager.LoadScene("GameOverScene");
-        }
+        effects.Sparkle(WorldPositionOf(conversion.Position), 5);
+        Sfx.Play(SfxId.Land, 1.4f);
+    }
 
-        // Switch to Victory scene
-        if (ScoreCounter.Instance.Score >= goal && !_isProgressing)
+    private void ShowHit(LayerHit hit, Dictionary<Vector2Int, Image> images, Sprite[] sprites, Color tint)
+    {
+        var image = images[hit.Position];
+
+        effects.Burst(image.transform.position, tint, 7);
+
+        if (hit.Remaining > 0)
         {
-            Debug.Log("You Win!");
-            SceneManager.LoadScene("VictoryScene");
+            image.sprite = sprites[hit.Remaining - 1];
+            image.transform.DOPunchScale(Vector3.one * 0.15f, 0.25f, 4).SetLink(image.gameObject);
+        }
+        else
+        {
+            images.Remove(hit.Position);
+            image.DOFade(0, 0.2f).SetLink(image.gameObject).OnComplete(() => Destroy(image.gameObject));
         }
     }
 
-    // Animation for the creating new board process.
-    public async void CreateNewBoard() 
+    private void ShowBlast(Blast blast)
     {
-        var newBoard = Tiles;
+        var position = WorldPositionOf(blast.Position);
 
-        while (!CheckForNextMove(newBoard)) {
-            newBoard = Shuffle();
-        }
-
-        var deleteSequence = DOTween.Sequence();
-
-        foreach (var tile in Tiles) {
-            deleteSequence.Join(tile.icon.transform.DOScale(Vector2.zero, TweenDuration));
-        }
-
-        await deleteSequence.Play().AsyncWaitForCompletion();
-
-        var createdSequence = DOTween.Sequence();
-
-        for (var y = 0; y < height; y++)
+        switch (blast.Shape)
         {
-            for (var x = 0; x < width; x++)
+            case BlastShape.Row:
+            case BlastShape.Column:
+                var isRow = blast.Shape == BlastShape.Row;
+                Sfx.Play(SfxId.Rocket, UnityEngine.Random.Range(0.95f, 1.1f));
+                effects.Rocket(position, isRow, isRow ? Model.Width : Model.Height);
+                Shake(6);
+                break;
+            case BlastShape.Area:
+                Sfx.Play(SfxId.Bomb, blast.Radius > 1 ? 0.8f : 1);
+                effects.Explosion(position, blast.Radius);
+                Shake(10 + 6 * Mathf.Min(blast.Radius, 3));
+                break;
+            case BlastShape.Rainbow:
+                Sfx.Play(SfxId.Rainbow);
+                for (var i = 0; i < blast.Targets.Count; i++) effects.Bolt(position, WorldPositionOf(blast.Targets[i]), i);
+                break;
+        }
+    }
+
+    private void Shake(float strength)
+    {
+        content.DOKill();
+        content.anchoredPosition = Vector2.zero;
+        content.DOShakeAnchorPos(0.3f, strength, 25).SetLink(gameObject).OnKill(() => content.anchoredPosition = Vector2.zero);
+    }
+
+    // ---------------------------------------------------------------- Falling
+
+    // Pieces get faster while they fall. All of them use the same clock, so they never overlap.
+    private static float TickAt(float time) => Mathf.Pow(time / 0.095f, 1 / 0.75f);
+
+    private IEnumerator PlayFall(List<Fall> falls)
+    {
+        if (falls.Count == 0) yield break;
+
+        var falling = new List<(Fall Fall, Tile View)>();
+
+        foreach (var fall in falls)
+        {
+            var view = fall.IsNew ? CreateView(fall.Piece, PositionOf(fall.Path[0].Position)) : _views[fall.Piece];
+            if (fall.IsNew) view.SetAlpha(0);
+            falling.Add((fall, view));
+        }
+
+        for (var time = 0f; falling.Count > 0; time += Time.deltaTime)
+        {
+            var tick = TickAt(time);
+            var hasLanded = false;
+
+            for (var i = falling.Count - 1; i >= 0; i--)
             {
-                Tiles[x, y].Item = newBoard[x, y].Item;
+                var (fall, view) = falling[i];
 
-                createdSequence.Join(Tiles[x, y].icon.transform.DOScale(Vector3.one, TweenDuration));
-            }
-        }
+                view.Rect.anchoredPosition = PositionOf(PositionAt(fall, tick));
+                if (fall.IsNew) view.SetAlpha(Mathf.Clamp01((tick - fall.Path[0].Tick) * 1.5f));
 
-        await createdSequence.Play().AsyncWaitForCompletion();
-    }
+                if (tick < fall.Path[fall.Path.Count - 1].Tick) continue;
 
-    // Selecting tiles.
-    public async void Select(Tile tile) 
-    {
-        if (_isProgressing) return; // Only able to select tiles when the previous action is completed.
-
-        _isProgressing = true;
-
-        if (!_selection.Contains(tile)) // Add tiles to the selection list.
-        {
-            if (_selection.Count > 0)
-            {
-                if (Array.IndexOf(_selection[0].Neighbors, tile) != -1)
-                {
-                    _selection.Add(tile);
-                }
-                else {
-                    _selection.Clear();
-                }
-            }
-            else
-            {
-                _selection.Add(tile);
-            }
-        }
-
-        if (_selection.Count == 2)
-        {
-            try {
-                Debug.Log($"Selecting tiles: ({_selection[0].x}, {_selection[0].y}), ({_selection[1].x}, {_selection[1].y})");
-
-                await Swap(_selection[0], _selection[1]);
-
-                /* 
-                Check if player's move lead to a pop. Conditions for pop are:
-                    -- Three or more tiles are connected vertically or horizontally.
-                    -- Universal tile is chosen.
-                After the pop is finished. Numbers of moves are reduced by one.
-
-                Swap the tiles to the original positions if conditions are not met.
-                */
-                if (CanPop()) 
-                {
-                    if (_selection[0].Item.type == "UniversalPiece" 
-                        && _selection[1].Item.type == "Ordinary")
-                    {
-                        await UniversalPiece(_selection[1], _selection[0]);
-                    }
-                    else if (_selection[0].Item.type == "UniversalPiece" 
-                        && _selection[1].Item.type != "Ordinary")
-                    {
-                        await GetAllTilesPiece(_selection[0]);
-                    }
-
-                    if (_selection[0].Item.type == _selection[1].Item.type && _selection[1].Item.type == "UniversalPiece")
-                    {
-                        await GetAllTilesPiece(tile);
-                        await GetAllTilesPiece(tile);
-                    }
-
-                    if (_selection[1].Item.type == "UniversalPiece"
-                        && _selection[0].Item.type == "Ordinary")
-                    {
-                        await UniversalPiece(_selection[0], _selection[1]);
-                    }
-                    else if (_selection[1].Item.type == "UniversalPiece" 
-                        && _selection[0].Item.type != "Ordinary")
-                    {
-                        await GetAllTilesPiece(_selection[1]);
-                    }
-    
-                    await Pop();
-                    move -= 1;
-                }
-                else {
-                    await Swap(_selection[0], _selection[1]);
-                }
-
-                MoveCounter.Instance.Move = move;
-            }
-            catch (ArgumentOutOfRangeException) {
-                Debug.Log("Please wait for the progress to complete");
+                view.SetAlpha(1);
+                view.Land();
+                falling.RemoveAt(i);
+                hasLanded = true;
             }
 
-            _selection.Clear();
+            if (hasLanded) Sfx.Play(SfxId.Land, UnityEngine.Random.Range(0.9f, 1.1f));
+
+            yield return null;
         }
 
-        _isProgressing = false;
+        yield return new WaitForSeconds(0.07f);
     }
 
-    // Animation for swapping the tiles. Swap the icons, the items between two tiles.
-    public async Task Swap(Tile tile1, Tile tile2)
+    private static Vector2 PositionAt(Fall fall, float tick)
     {
-        var icon1 = tile1.icon;
-        var icon2 = tile2.icon;
+        var path = fall.Path;
 
-        var icon1Transform = icon1.transform;
-        var icon2Transform = icon2.transform;
-
-        var sequence = DOTween.Sequence();
-
-        sequence.Join(icon1Transform.DOMove(icon2Transform.position, TweenDuration))
-                .Join(icon2Transform.DOMove(icon1Transform.position, TweenDuration));
-
-        await sequence.Play().AsyncWaitForCompletion();
-
-        icon1Transform.SetParent(tile2.transform);
-        icon2Transform.SetParent(tile1.transform);
-
-        tile1.icon = icon2;
-        tile2.icon = icon1;
-
-        var tile1Item = tile1.Item;
-
-        tile1.Item = tile2.Item;
-        tile2.Item = tile1Item;
-    }
-
-    // Swapping function without animation, used in checking next available move.
-    public void SwapInCheck(Tile tile1, Tile tile2)
-    {
-        var tile1Item = tile1.Item;
-        
-        tile1.Item = tile2.Item;
-        tile2.Item = tile1Item;
-    }
-
-    // Check if the board have a Pop.
-    private bool CanPop() 
-    {
-        for (var y = 0; y < height; y++) 
+        for (var i = 1; i < path.Count; i++)
         {
-            for (var x = 0; x < width; x++) 
-            {
-                if (Tiles[x, y].GetConnectedTilesHorizontal().Skip(1).Count() >= 2 
-                || Tiles[x, y].GetConnectedTilesVertical().Skip(1).Count() >= 2)  
-                {
-                    return true;
-                }
+            if (tick >= path[i].Tick) continue;
 
-                if (Tiles[x, y].Item.type == "UniversalPiece")
-                {
-                    return true;
-                }
-            }
+            var t = Mathf.Clamp01((tick - path[i - 1].Tick) / (path[i].Tick - path[i - 1].Tick));
+            return Vector2.Lerp(path[i - 1].Position, path[i].Position, t);
         }
 
-        return false;
-    }
-
-    /* 
-        Pop function. 
-
-        Check the board from (0, 0) to see if tiles are in the position to be pop.
-        If the pop tiles form a special shape: 4, 5 or T, L,... then a special item is spawned.
-    */
-    private async Task Pop() 
-    {
-        for (var y = 0; y < height; y++) 
-        {
-            for (var x = 0; x < width; x++) 
-            {
-                var tile = Tiles[x, y];
-
-                var connectedTilesHorizontal = tile.GetConnectedTilesHorizontal();
-                var connectedTilesVertical = tile.GetConnectedTilesVertical();
-
-                var localVerticalList = new List<Tile> { };
-                var localHorizontalList = new List<Tile> { };
-
-                var maxLocalVerticalList = new List<Tile> { };;
-                var maxLocalHorizontalList = new List<Tile> { };;
-
-                var connectedTiles = new List<Tile> {};
-
-                // Get the maximum number of connected tiles and the shape formed from the tiles.
-
-                if (connectedTilesHorizontal.Skip(1).Count() >= 2) 
-                {
-                    foreach (var connectedTile in connectedTilesHorizontal) 
-                    {
-                        connectedTiles.Add(connectedTile);
-
-                        localVerticalList = connectedTile.GetConnectedTilesVertical();
-
-                        if (localVerticalList.Count > maxLocalVerticalList.Count)
-                        {
-                            maxLocalVerticalList = localVerticalList;
-                        }
-
-                        if (localVerticalList.Skip(1).Count() >= 2) {
-                            foreach (var localTile in localVerticalList) 
-                            {
-                                if (!connectedTiles.Contains(localTile))
-                                {
-                                    connectedTiles.Add(localTile);
-                                }
-                            }
-                        }
-                    }
-
-                    localVerticalList = maxLocalVerticalList;
-                }
-
-                else if (connectedTilesVertical.Skip(1).Count() >= 2) 
-                {
-                    foreach (var connectedTile in connectedTilesVertical) 
-                    {
-                        connectedTiles.Add(connectedTile);
-
-                        localHorizontalList = connectedTile.GetConnectedTilesHorizontal();
-
-                        if (localHorizontalList.Count > maxLocalHorizontalList.Count)
-                        {
-                            maxLocalHorizontalList = localHorizontalList;
-                        }
-
-                        if (localHorizontalList.Skip(1).Count() >= 2) {
-                            foreach (var localTile in localHorizontalList)
-                            {
-                                if (!connectedTiles.Contains(localTile))
-                                {
-                                    connectedTiles.Add(localTile);
-                                }
-                            }
-                        }
-
-                        localHorizontalList = maxLocalHorizontalList;
-                    }
-                }
-
-                // Continue if there are not enough connected tiles.
-                if (connectedTiles.Skip(1).Count() < 2) continue;
-
-                var deleteSequence = DOTween.Sequence();
-
-                // Get all tiles that would be affected if the current tiles are pop. In case of special tiles are pop.
-
-                var tempTiles = GetAllConnectedTiles(connectedTiles);
-
-                connectedTiles.AddRange(tempTiles);
-
-                var tileName = connectedTiles[0].Item.name; // Gets the name of the tiles being pop.
-
-                foreach (var connectedtile in connectedTiles) 
-                {
-                    deleteSequence.Join(connectedtile.icon.transform.DOScale(Vector2.zero, TweenDuration));
-                }
-
-                // Play the audio and calculate the score.
-                audioSource.PlayOneShot(popSound);
-
-                ScoreCounter.Instance.Score += tile.Item.value*connectedTiles.Count;
-
-                await deleteSequence.Play().AsyncWaitForCompletion(); //
-
-                var createdSequence = DOTween.Sequence();
-
-                foreach (var connectedTile in connectedTiles) 
-                {
-                    connectedTile.Item = ItemDatabase.Items[UnityEngine.Random.Range(0, 4)];
-                    createdSequence.Join(connectedTile.icon.transform.DOScale(Vector3.one, TweenDuration));
-                }
-                // Need to add type to each items
-
-                // 4 tile piece
-                if (connectedTilesHorizontal.Count == 4 || connectedTilesVertical.Count == 4 ||
-                    localHorizontalList.Count == 4 || localVerticalList.Count == 4) {
-    
-                    var itemIndex = findIndexItem(ItemDatabase.FourPieceItems, tileName + "_FourPiece");
-
-                    connectedTiles[1].Item = ItemDatabase.FourPieceItems[itemIndex];
-                    // connectedTiles[1].Item = ItemDatabase.Items[4];
-                    createdSequence.Join(connectedTiles[1].icon.transform.DOScale(Vector3.one, TweenDuration));
-                }
-                
-                // 5 tile piece or higher
-                if (connectedTilesVertical.Count >= 5 || connectedTilesHorizontal.Count >= 5 ||
-                    localVerticalList.Count >= 5 || localHorizontalList.Count >= 5) {
-                    connectedTiles[connectedTiles.Count/2 + 1].Item = ItemDatabase.Items[5];
-                    createdSequence.Join
-                    (connectedTiles[connectedTilesVertical.Count/2 + 1].icon.transform.DOScale(Vector3.one, TweenDuration));
-                }
-                
-                // 2-1-2 tile piece, L shape, T shape, cross shape
-                if ((connectedTilesVertical.Count >= 3 && localHorizontalList.Count() >= 3) ||
-                    (connectedTilesHorizontal.Count >= 3 && localVerticalList.Count() >= 3) ||
-                    (connectedTilesVertical.Count >= 3 && connectedTilesHorizontal.Count >= 3)) 
-                {
-                    Debug.Log(tileName + "_DoubleThree");
-                    var itemIndex = findIndexItem(ItemDatabase.DoubleThreeItems, tileName + "_DoubleThree");
-
-                    connectedTiles[0].Item = ItemDatabase.DoubleThreeItems[itemIndex];
-                    createdSequence.Join
-                    (connectedTiles[0].icon.transform.DOScale(Vector3.one, TweenDuration));
-                }
-
-                await createdSequence.Play().AsyncWaitForCompletion(); ///
-
-                x = 0;
-                y = 0;
-            }
-        }
-    }
-
-    // Recursive function to get all involved tiles when pop a special tile.
-    public List<Tile> GetAllConnectedTiles(List<Tile> connectedTiles = null, List<Tile> exclude = null)
-    {
-        var result = new List<Tile> {};
-
-        exclude ??= new List<Tile>() {};
-
-        foreach (var tile in connectedTiles) 
-        {
-            if (tile == null || exclude.Contains(tile)) continue;
-
-            if (tile.Item.type == "Ordinary") continue;
-
-            else if (tile.Item.type == "FourPiece")
-            {
-                result.AddRange(tile.GetEveryTilesVertical());
-            }
-
-            else if (tile.Item.type == "UniversalPiece")
-            {
-                result.AddRange(tile.GetEverySameTiles());
-            }
-
-            else if (tile.Item.type == "DoubleThreePiece") 
-            {
-                result.AddRange(tile.GetEveryTilesHorizontal());
-            }
-
-            exclude.Add(tile);
-            result.AddRange(GetAllConnectedTiles(result, exclude));
-        }
-
-        return result;
-    }
-
-    // Check if next move exists in the current board (Tiles) by swapping tiles with the adjacent ones.
-    // Returns true if CanPop() is true after a swap. If there are no pop available, returns false.
-    public bool CheckForNextMove(Tile[,] Tiles) 
-    {
-        for (var y = 0; y < height; y++)
-        {
-            for (var x = 0; x < width; x++)
-            {
-                if (x < width - 1) {
-                    SwapInCheck(Tiles[x, y], Tiles[x + 1, y]);
-
-                    if (CanPop()) {
-                        SwapInCheck(Tiles[x, y], Tiles[x + 1, y]);
-
-                        return true;
-                    }
-                    else {
-                        SwapInCheck(Tiles[x, y], Tiles[x + 1, y]);
-                    }
-                }
-
-                if (y < height - 1) {
-                    SwapInCheck(Tiles[x, y], Tiles[x, y + 1]);
-
-                    if (CanPop()) {
-                        SwapInCheck(Tiles[x, y], Tiles[x, y + 1]);
-
-                        return true;
-                    }
-                    else {
-                        SwapInCheck(Tiles[x, y], Tiles[x, y + 1]);
-                    } 
-                }
-            }
-        }
-
-        return false;
-    }
-
-    // Process the special four-tiles item. When a four-tiles item is triggered, a column of items is cleared.
-    public async Task FourTilesPiece(Tile tile) 
-    {
-        var deleteSequence = DOTween.Sequence();
-        var createSequence = DOTween.Sequence();
-
-        var deleteTiles = tile.GetEveryTilesVertical();
-
-        deleteTiles.AddRange(GetAllConnectedTiles(deleteTiles));
-
-        var totalScore = tile.Item.value;
-
-        foreach (var deleteTile in deleteTiles)
-        {
-            deleteSequence.Join(deleteTile.icon.transform.DOScale(Vector2.zero, TweenDuration));
-            totalScore += deleteTile.Item.value;
-            deleteTile.Item = ItemDatabase.Items[UnityEngine.Random.Range(0,4)];
-            createSequence.Join(deleteTile.icon.transform.DOScale(Vector3.one, TweenDuration));
-        }
-
-        await deleteSequence.Play().AsyncWaitForCompletion();
-
-        audioSource.PlayOneShot(popSound);
-
-        ScoreCounter.Instance.Score += totalScore;
-
-        await createSequence.Play().AsyncWaitForCompletion();
-    }
-
-    /* 
-    -- Process the special universal-tiles item. When a universal-tiles item is triggered with an ordinary item, 
-    all items that is the same as the ordinary item are cleared.
-    -- If a special item is paired with universal-tiles item, clear entire board.
-    */
-    public async Task UniversalPiece(Tile tile, Tile specialTile)
-    {
-        var deleteSequence = DOTween.Sequence();
-        var createSequence = DOTween.Sequence();
-
-        var deleteTiles = tile.GetEverySameTiles();
-
-        deleteTiles.Add(tile);
-        deleteTiles.Add(specialTile);
-
-        var totalScore = tile.Item.value;
-        totalScore += specialTile.Item.value;
-
-        foreach (var deleteTile in deleteTiles)
-        {
-            deleteSequence.Join(deleteTile.icon.transform.DOScale(Vector2.zero, TweenDuration));
-            totalScore += deleteTile.Item.value;
-            deleteTile.Item = ItemDatabase.Items[UnityEngine.Random.Range(0,4)];
-            createSequence.Join(deleteTile.icon.transform.DOScale(Vector3.one, TweenDuration));
-        }
-
-        await deleteSequence.Play().AsyncWaitForCompletion();
-
-        audioSource.PlayOneShot(popSound);
-
-        ScoreCounter.Instance.Score += totalScore;
-
-        await createSequence.Play().AsyncWaitForCompletion();
-    }
-
-    // Clear the entire board, triggered when paired an universal-tiles item and a special item.
-    public async Task GetAllTilesPiece(Tile tile, Tile specialTile = null)
-    {
-        var deleteSequence = DOTween.Sequence();
-        var createSequence = DOTween.Sequence();
-
-        var totalScore = 0;
-
-        if (tile != null)
-            totalScore += tile.Item.value;
-        
-        if (specialTile != null)
-            totalScore += specialTile.Item.value;
-
-        foreach (var deleteTile in Tiles)
-        {
-            deleteSequence.Join(deleteTile.icon.transform.DOScale(Vector2.zero, TweenDuration));
-            totalScore += deleteTile.Item.value;
-            deleteTile.Item = ItemDatabase.Items[UnityEngine.Random.Range(0,4)];
-            createSequence.Join(deleteTile.icon.transform.DOScale(Vector3.one, TweenDuration));
-        }
-
-        await deleteSequence.Play().AsyncWaitForCompletion();
-
-        audioSource.PlayOneShot(popSound);
-
-        ScoreCounter.Instance.Score += totalScore;
-
-        await createSequence.Play().AsyncWaitForCompletion();
-    }
-
-    // Process the special double-three item (2-1-2, T, L). When this item is triggered, a row of items is cleared.
-    public async Task DoubleThreePiece(Tile tile)
-    {
-        var deleteSequence = DOTween.Sequence();
-        var createSequence = DOTween.Sequence();
-
-        var deleteTiles = tile.GetEveryTilesHorizontal();
-
-        deleteTiles.AddRange(GetAllConnectedTiles(deleteTiles));
-
-        var totalScore = tile.Item.value;
-
-        foreach (var deleteTile in deleteTiles)
-        {
-            deleteSequence.Join(deleteTile.icon.transform.DOScale(Vector2.zero, TweenDuration));
-            totalScore += deleteTile.Item.value;
-            deleteTile.Item = ItemDatabase.Items[UnityEngine.Random.Range(0,4)];
-            createSequence.Join(deleteTile.icon.transform.DOScale(Vector3.one, TweenDuration));
-        }
-
-        await deleteSequence.Play().AsyncWaitForCompletion();
-
-        audioSource.PlayOneShot(popSound);
-
-        ScoreCounter.Instance.Score += totalScore;
-
-        await createSequence.Play().AsyncWaitForCompletion();
-    }
-
-    // Find index of item in ItemDatabase' lists.
-    public static int findIndexItem(Item[] Items, string name) 
-    {
-        Debug.Log($"Name: {name}");
-        for (var index=0; index < Items.Count(); index++)
-        {
-            Debug.Log($"IName: {Items[index].name}");
-            if (Items[index].name == name) return index;
-        }
-        return -1;
+        return path[path.Count - 1].Position;
     }
 }

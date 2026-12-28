@@ -1,0 +1,36 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 76679da7a2ab476abdc15251727ea341, type: 3}
+  m_Name: Level_5
+  m_EditorClassIdentifier: 
+  width: 7
+  height: 7
+  layout:
+  - _......_
+  - ........
+  - ........
+  - ........
+  - ........
+  - ........
+  - ........
+  - _......_
+  colorCount: 5
+  moves: 20
+  objectives:
+  - type: 1
+    amount: 26
+    animal: {fileID: 11400000, guid: 4477a715acca10042bf4348b1d9f03a9, type: 2}
+  - type: 1
+    amount: 26
+    animal: {fileID: 11400000, guid: 2217bda84989cac4d94c7f13870c4950, type: 2}
+  starScores: a00f00003421000004290000
+  tip: Match 5 in a row to get the rainbow pig. Swap it with any animal!

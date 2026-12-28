@@ -16,3 +16,4 @@ MonoBehaviour:
   value: 80
   type: FourPiece
   sprite: {fileID: 21300000, guid: c80594ab1e1fd624ebb4712db8956a28, type: 3}
+  tint: {r: 0.30980393, g: 0.54509807, b: 0.85882354, a: 1}

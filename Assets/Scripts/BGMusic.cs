@@ -2,24 +2,31 @@ using UnityEngine;
 
 public class BGMusic : MonoBehaviour
 {
+    public static BGMusic Instance { get; private set; }
+
     private AudioSource _audioSource;
-    private bool isPlaying = false;
+
     private void Awake()
     {
-        DontDestroyOnLoad(transform.gameObject);
+        // The music object survives scene changes, so only keep the first one.
+        if (Instance != null)
+        {
+            Destroy(gameObject);
+            return;
+        }
+
+        Instance = this;
+        DontDestroyOnLoad(gameObject);
         _audioSource = GetComponent<AudioSource>();
+        ApplySettings();
     }
 
     public void PlayMusic()
     {
-        if (_audioSource.isPlaying && isPlaying) return;
-        _audioSource.Play();
-        isPlaying = true;
+        if (!_audioSource.isPlaying) _audioSource.Play();
     }
 
-    public void StopMusic()
-    {
-        _audioSource.Stop();
-        isPlaying = false;
-    }
+    public void StopMusic() => _audioSource.Stop();
+
+    public void ApplySettings() => _audioSource.mute = !SaveData.MusicOn;
 }

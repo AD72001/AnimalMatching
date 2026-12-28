@@ -1,22 +1,28 @@
+using DG.Tweening;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 public class StartScreen : MonoBehaviour
 {
-    private bool keyPressed = false;
+    [SerializeField] private RectTransform title;
+    [SerializeField] private CanvasGroup prompt;
+
     void Start()
     {
-        GameObject.FindGameObjectWithTag("BGM").GetComponent<BGMusic>().PlayMusic();
+        BGMusic.Instance.PlayMusic();
+
+        title.localScale = Vector3.zero;
+        title.DOScale(1, 0.6f).SetEase(Ease.OutBack).SetLink(gameObject).OnComplete(() =>
+            title.DOScale(1.03f, 1.4f).SetEase(Ease.InOutSine).SetLoops(-1, LoopType.Yoyo).SetLink(gameObject));
+
+        prompt.DOFade(0.7f, 0.8f).SetEase(Ease.InOutSine).SetLoops(-1, LoopType.Yoyo).SetLink(gameObject);
     }
+
     void Update()
     {
-        if (Input.anyKey && !keyPressed)
-        {
-            keyPressed = true;
+        if (!Input.anyKeyDown) return;
 
-            SceneManager.LoadScene("MenuScene");
-        }
-
-        keyPressed = false;
+        enabled = false;
+        Sfx.Play(SfxId.Button);
+        SceneFader.Load("MenuScene");
     }
 }

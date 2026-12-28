@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: Snake
   m_EditorClassIdentifier: 
   key: Snake
-  value: 100
-  type: DoubleThreePiece
+  value: 20
+  type: Ordinary
   sprite: {fileID: 21300000, guid: a353d11526f73b64db0aa69b99e07f89, type: 3}
+  tint: {r: 0.4, g: 0.8, b: 0.2, a: 1}

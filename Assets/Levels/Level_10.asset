@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 76679da7a2ab476abdc15251727ea341, type: 3}
+  m_Name: Level_10
+  m_EditorClassIdentifier: 
+  width: 7
+  height: 7
+  layout: []
+  colorCount: 6
+  moves: 26
+  objectives:
+  - type: 1
+    amount: 20
+    animal: {fileID: 11400000, guid: f8f9e056f95052d419c7401b8941729c, type: 2}
+  - type: 1
+    amount: 20
+    animal: {fileID: 11400000, guid: 2217bda84989cac4d94c7f13870c4950, type: 2}
+  starScores: b80b0000e0150000901a0000
+  tip: Six animals now. Take your time!

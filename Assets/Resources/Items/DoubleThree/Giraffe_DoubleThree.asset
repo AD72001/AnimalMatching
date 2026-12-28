@@ -16,3 +16,4 @@ MonoBehaviour:
   value: 100
   type: DoubleThreePiece
   sprite: {fileID: 21300000, guid: a0356e6d5d7baeb45814f9d86c16f0fe, type: 3}
+  tint: {r: 1, g: 0.7882353, b: 0, a: 1}

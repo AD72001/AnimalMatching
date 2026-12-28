@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 76679da7a2ab476abdc15251727ea341, type: 3}
+  m_Name: Level_6
+  m_EditorClassIdentifier: 
+  width: 7
+  height: 7
+  layout:
+  - ........
+  - ........
+  - ........
+  - ........
+  - ..cccc..
+  - ..cccc..
+  - ........
+  - ........
+  colorCount: 5
+  moves: 13
+  objectives:
+  - type: 3
+    amount: 0
+    animal: {fileID: 0}
+  starScores: c409000050140000201c0000
+  tip: Match next to a crate to break it.

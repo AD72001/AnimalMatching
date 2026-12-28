@@ -1,153 +1,139 @@
-using System.Collections.Generic;
+using AnimalMatching.Core;
+using DG.Tweening;
 using UnityEngine;
 using UnityEngine.UI;
 
-// Contains logic for the tiles. A tile contains a coordinate, an item, an icon and a button.
+// Shows a piece of the board: the animal, and a mark on top if it is a power-up.
 public sealed class Tile : MonoBehaviour
 {
-    public int x, y;
-    private Item _item;
+    [SerializeField] private RectTransform body; // animated on its own, so it doesn't disturb the position.
+    [SerializeField] private Image icon;
+    [SerializeField] private Image overlay;
+    [SerializeField] private Image selection;
+    [SerializeField] private CanvasGroup group;
 
-    public Item Item {
-        get => _item;
-        set {
-            if (_item == value) return;
+    [Header("Marks of the power-ups")]
+    [SerializeField] private Sprite rocketMark;
+    [SerializeField] private Sprite bombMark;
+    [SerializeField] private Sprite rainbowMark;
 
-            _item = value;
-            icon.sprite = _item.sprite;
-        }
-    }
-    public Image icon;
-    public Button button;
+    private RectTransform _rect;
 
-    public Tile Left => x > 0 ? Board.Instance.Tiles[x - 1, y]: null;
-    public Tile Top => y > 0 ? Board.Instance.Tiles[x, y - 1]: null;
-    public Tile Right => x < Board.Instance.width - 1 ? Board.Instance.Tiles[x + 1, y]: null;
-    public Tile Bottom => y < Board.Instance.height - 1 ? Board.Instance.Tiles[x, y + 1]: null;
+    public RectTransform Rect => _rect != null ? _rect : _rect = (RectTransform)transform;
+    public Sprite Icon => icon.sprite;
 
-    public Tile[] Neighbors => new[] {
-        Left, 
-        Right,
-        Top,
-        Bottom
-    };
-
-    public Tile[] Verticals => new[] {
-        Top,
-        Bottom
-    };
-
-    public Tile[] Horizontals => new[] {
-        Left,
-        Right
-    };
-
-    // Recursive function to get all tiles that is the same as the current tile in a row.
-    public List<Tile> GetConnectedTilesHorizontal(List<Tile> exclude = null)
+    public void Show(Piece piece, Vector2 position)
     {
-        var result = new List<Tile> {this,};
+        gameObject.SetActive(true);
+        StopAnimations();
 
-        if (exclude == null) {
-            exclude = new List<Tile> {this,};
-        }
-        else {
-            exclude.Add(this);
-        }
-
-        foreach (var tile in Horizontals) {
-            if (tile == null || exclude.Contains(tile) || (tile.Item.key != Item.key)) continue;
-
-            result.AddRange(tile.GetConnectedTilesHorizontal(exclude));
-        }
-
-        return result;
+        Rect.anchoredPosition = position;
+        group.alpha = 1;
+        SetSelected(false);
+        SetPiece(piece);
     }
 
-    // Recursive function to get all tiles in the same row with the current tile.
-    public List<Tile> GetEveryTilesHorizontal(List<Tile> exclude = null)
+    public void SetPiece(Piece piece)
     {
-        var result = new List<Tile> {this,};
+        icon.sprite = ItemDatabase.ItemOf(piece).sprite;
 
-        if (exclude == null) {
-            exclude = new List<Tile> {this,};
-        }
-        else {
-            exclude.Add(this);
-        }
+        overlay.transform.DOKill();
+        overlay.transform.localScale = Vector3.one;
+        overlay.transform.localRotation = Quaternion.identity;
+        overlay.gameObject.SetActive(piece.IsSpecial);
 
-        foreach (var tile in Horizontals) {
-            if (tile == null || exclude.Contains(tile)) continue;
-
-            result.AddRange(tile.GetEveryTilesHorizontal(exclude));
-        }
-
-        return result;
-    }
-
-    // Recursive function to get all tiles that is the same as the current tile in a column.
-    public List<Tile> GetConnectedTilesVertical(List<Tile> exclude = null)
-    {
-        var result = new List<Tile> {this,};
-
-        if (exclude == null) {
-            exclude = new List<Tile> {this,};
-        }
-        else {
-            exclude.Add(this);
-        }
-
-        foreach (var tile in Verticals) {
-            if (tile == null || exclude.Contains(tile) || (tile.Item.key != Item.key)) continue;
- 
-            result.AddRange(tile.GetConnectedTilesVertical(exclude));
-        }
-        
-        return result;
-    }
-
-    // Recursive function to get all tiles in the same column with the current tile.
-    public List<Tile> GetEveryTilesVertical(List<Tile> exclude = null)
-    {
-        var result = new List<Tile> {this,};
-
-        if (exclude == null) {
-            exclude = new List<Tile> {this,};
-        }
-        else {
-            exclude.Add(this);
-        }
-
-        foreach (var tile in Verticals) {
-            if (tile == null || exclude.Contains(tile)) continue;
- 
-            result.AddRange(tile.GetEveryTilesVertical(exclude));
-        }
-        
-        return result;
-    }
-    
-    // Function to get every tiles in the board that is the same as the current tile.
-    public List<Tile> GetEverySameTiles() 
-    {
-        var result = new List<Tile> {};
-
-        for (var y = 0; y < Board.Instance.height; y++) 
+        switch (piece.Kind)
         {
-            for (var x = 0; x < Board.Instance.width; x++)
-            {
-                var tile = Board.Instance.Tiles[x, y];
-
-                if (tile.Item == Item) {
-                    result.Add(tile);
-                }
-            }
+            case PieceKind.RocketH:
+            case PieceKind.RocketV:
+                overlay.sprite = rocketMark;
+                if (piece.Kind == PieceKind.RocketV) overlay.transform.localRotation = Quaternion.Euler(0, 0, 90);
+                Loop(overlay.transform.DOScale(1.12f, 0.5f).SetEase(Ease.InOutSine), LoopType.Yoyo);
+                break;
+            case PieceKind.Bomb:
+                overlay.sprite = bombMark;
+                Loop(overlay.transform.DOScale(1.08f, 0.4f).SetEase(Ease.InOutSine), LoopType.Yoyo);
+                break;
+            case PieceKind.Rainbow:
+                overlay.sprite = rainbowMark;
+                Loop(overlay.transform.DOLocalRotate(new Vector3(0, 0, -360), 4, RotateMode.FastBeyond360)
+                            .SetEase(Ease.Linear), LoopType.Restart);
+                break;
         }
-
-        return result;
     }
 
-    private void Start() 
+    private void Loop(Tween tween, LoopType type) => tween.SetLoops(-1, type).SetLink(gameObject);
+
+    public void SetSelected(bool selected)
     {
-        button.onClick.AddListener(() => Board.Instance.Select(this));
+        selection.enabled = selected;
+
+        body.DOKill();
+        body.localScale = Vector3.one;
+        if (selected) Loop(body.DOScale(1.1f, 0.35f).SetEase(Ease.InOutSine), LoopType.Yoyo);
+    }
+
+    public void SetAlpha(float alpha) => group.alpha = alpha;
+
+    public Tween MoveTo(Vector2 position, float duration) =>
+        Rect.DOAnchorPos(position, duration).SetEase(Ease.OutQuad).SetLink(gameObject);
+
+    // A swap that isn't allowed: moves a bit and returns.
+    public Tween Bump(Vector2 offset) =>
+        Rect.DOPunchAnchorPos(offset, 0.3f, 6, 0.6f).SetLink(gameObject);
+
+    // Shows that this piece can be moved in a direction.
+    public void PlayHint(Vector2 direction)
+    {
+        DOTween.Sequence().SetTarget(body).SetLink(gameObject)
+            .Append(body.DOAnchorPos(direction * 12, 0.3f).SetEase(Ease.OutQuad))
+            .Append(body.DOAnchorPos(Vector2.zero, 0.3f).SetEase(Ease.InQuad))
+            .Join(body.DOPunchScale(Vector3.one * 0.1f, 0.3f, 1))
+            .AppendInterval(0.25f)
+            .SetLoops(-1);
+    }
+
+    public void StopHint()
+    {
+        body.DOKill();
+        body.anchoredPosition = Vector2.zero;
+        body.localScale = Vector3.one;
+    }
+
+    public void Land()
+    {
+        body.DOKill();
+        body.localScale = new Vector3(1.12f, 0.86f, 1);
+        body.DOScale(1, 0.22f).SetEase(Ease.OutBack).SetLink(gameObject);
+    }
+
+    public void Appear()
+    {
+        body.DOKill();
+        body.localScale = Vector3.one * 0.3f;
+        body.DOScale(1, 0.35f).SetEase(Ease.OutBack, 2.5f).SetLink(gameObject);
+    }
+
+    public void Punch()
+    {
+        body.DOKill();
+        body.localScale = Vector3.one;
+        body.DOPunchScale(Vector3.one * 0.3f, 0.25f, 2).SetLink(gameObject);
+    }
+
+    public Tween Disappear()
+    {
+        body.DOKill();
+
+        return DOTween.Sequence().SetTarget(body).SetLink(gameObject)
+            .Append(body.DOScale(1.18f, 0.06f).SetEase(Ease.OutQuad))
+            .Append(body.DOScale(0, 0.12f).SetEase(Ease.InBack));
+    }
+
+    public void StopAnimations()
+    {
+        Rect.DOKill();
+        overlay.transform.DOKill();
+        StopHint();
     }
 }

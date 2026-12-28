@@ -16,3 +16,4 @@ MonoBehaviour:
   value: 20
   type: Ordinary
   sprite: {fileID: 21300000, guid: 19be29ec5b63de54bbcec6acac447ac3, type: 3}
+  tint: {r: 0.627451, g: 0.4, b: 0.23137255, a: 1}

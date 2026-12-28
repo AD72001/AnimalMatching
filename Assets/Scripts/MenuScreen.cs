@@ -1,26 +1,25 @@
+using System.Linq;
+using TMPro;
 using UnityEngine;
-using UnityEngine.SceneManagement;
-using UnityEngine.UI;
 
+// Creates a button for each level.
 public class MenuScreen : MonoBehaviour
 {
-    public Button levelOneButton;
-    public Button levelTwoButton;
+    [SerializeField] private Transform levelContainer;
+    [SerializeField] private LevelButton levelButtonPrefab;
+    [SerializeField] private TextMeshProUGUI starText;
+    [SerializeField] private TextMeshProUGUI streakText;
 
-    // Start is called before the first frame update
     void Start()
     {
-        GameObject.FindGameObjectWithTag("BGM").GetComponent<BGMusic>().PlayMusic();
+        BGMusic.Instance.PlayMusic();
 
-        Button btn1 = levelOneButton.GetComponent<Button>();
-        Button btn2 = levelTwoButton.GetComponent<Button>();
+        var count = LevelCatalog.Instance.levels.Length;
 
-        btn1.onClick.AddListener(delegate{ChangeLevel(1);});
-        btn2.onClick.AddListener(delegate{ChangeLevel(2);});
-    }
+        for (var i = 0; i < count; i++) Instantiate(levelButtonPrefab, levelContainer).Setup(i);
 
-    void ChangeLevel(int level)
-    {
-        SceneManager.LoadScene($"Scene_{level}");
+        starText.SetText("{0}/{1}", Enumerable.Range(0, count).Sum(SaveData.GetStars), count * 3);
+        streakText.gameObject.SetActive(SaveData.WinStreak > 0);
+        streakText.SetText("WIN STREAK x{0}", SaveData.WinStreak);
     }
 }
