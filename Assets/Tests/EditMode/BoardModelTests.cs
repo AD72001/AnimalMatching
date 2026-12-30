@@ -216,6 +216,153 @@ namespace AnimalMatching.Tests
             }
         }
 
+        [Test]
+        public void FreeSwapKeepsThePiecesSwappedWithoutAMatch()
+        {
+            var board = Board(new[] { "0123", "1230", "2301" });
+            var piece = board[0, 0].Piece;
+
+            Assert.IsNull(board.FreeSwap(P(0, 0), P(1, 0)));
+            Assert.AreSame(piece, board[1, 0].Piece);
+        }
+
+        [Test]
+        public void FreeSwapStillMakesMatchesAndCombos()
+        {
+            Assert.AreEqual(3, Board(new[] { "0012", "2304", "3451" }).FreeSwap(P(2, 1), P(2, 0)).Cleared.Count);
+
+            var board = Board(new[] { "0123", "1230", "2301" });
+            board[1, 1].Piece.Kind = PieceKind.RocketH;
+            board[2, 1].Piece.Kind = PieceKind.RocketV;
+            Assert.AreEqual(4 + 3 - 1, board.FreeSwap(P(1, 1), P(2, 1)).Cleared.Count); // a row and a column.
+        }
+
+        [Test]
+        public void FreeSwapNeedsTwoDifferentNeighbors()
+        {
+            var board = Board(new[] { "#012", "0034", "3405" }, new[] { "c...", "....", "...." });
+
+            Assert.IsTrue(board.CanFreeSwap(P(1, 1), P(2, 1)));
+            Assert.IsFalse(board.CanFreeSwap(P(0, 1), P(1, 1))); // the same animal.
+            Assert.IsFalse(board.CanFreeSwap(P(0, 1), P(0, 0))); // a crate.
+            Assert.IsFalse(board.CanFreeSwap(P(1, 1), P(3, 1))); // too far away.
+
+            board[0, 1].Piece.Kind = PieceKind.Bomb;
+            Assert.IsTrue(board.CanFreeSwap(P(0, 1), P(1, 1)));
+        }
+
+        [Test]
+        public void EnchantMakesARainbowPieceOutOfAnAnimalOnly()
+        {
+            var board = Board(new[] { "#123", "1230", "2301" }, new[] { "c...", "....", "...." });
+
+            Assert.IsFalse(board.CanEnchant(P(0, 0)));
+            Assert.IsTrue(board.CanEnchant(P(1, 1)));
+
+            var conversion = board.Enchant(P(1, 1));
+
+            Assert.AreSame(conversion.Piece, board[1, 1].Piece);
+            Assert.AreEqual(PieceKind.Rainbow, board[1, 1].Piece.Kind);
+            Assert.AreEqual(Piece.NoColor, board[1, 1].Piece.Color);
+            Assert.IsFalse(board.CanEnchant(P(1, 1)));
+        }
+
+        [Test]
+        public void FishHelpTheObjectivesThatAreNotDone()
+        {
+            var board = Board(new[] { "#123", "1230", "2301" }, new[] { "C...", "....", ".g.." });
+            var crate = new Objective(ObjectiveType.Crate, 1);
+            var grass = new Objective(ObjectiveType.Grass, 1);
+            var collect = new Objective(ObjectiveType.Collect, 1, 0);
+            var session = new LevelSession(board, 5, new[] { crate, grass, collect });
+
+            var targets = board.FindFishTargets(3);
+            var isUsefulAnimal = board[targets[2]].Piece?.Color == 0;
+
+            CollectionAssert.AreEquivalent(new[] { P(0, 0), P(1, 2) }, targets.Take(2));
+            Assert.IsTrue(isUsefulAnimal);
+
+            var step = board.HitAll(targets, 0.1f);
+            session.Apply(step);
+
+            Assert.AreEqual(2, step.Cleared.Count);
+            Assert.AreEqual(1, board[0, 0].Crate);
+            Assert.IsTrue(grass.IsDone);
+            Assert.IsTrue(collect.IsDone);
+            Assert.AreEqual(P(0, 0), board.FindFishTargets(1).Single()); // the crate is the only thing left.
+        }
+
+        [Test]
+        public void FishNeverShareATarget()
+        {
+            var board = Board(new[] { "01.", "...", "..." });
+
+            CollectionAssert.AreEquivalent(new[] { P(0, 0), P(1, 0) }, board.FindFishTargets(3));
+        }
+
+        [Test]
+        public void SquareCreatesFishWhereThePlayerMoved()
+        {
+            var board = Board(new[] { "0012", "0304", "3451" }); // the 0 in the third column completes the square.
+            var step = board.Swap(P(2, 1), P(1, 1));
+
+            Assert.AreEqual(4, step.Cleared.Count);
+            Assert.AreEqual(PieceKind.Fish, step.Created.Single().Piece.Kind);
+            Assert.AreEqual(P(1, 1), step.Created.Single().Position);
+        }
+
+        [Test]
+        public void SquareWithALine()
+        {
+            // A line of three with a square is a fish, a line of four with a square is a rocket.
+            var three = Board(new[] { "00123", "04053", "10234" }).Swap(P(1, 2), P(1, 1));
+            var four = Board(new[] { "00123", "04005", "10234" }).Swap(P(1, 2), P(1, 1));
+
+            Assert.AreEqual(PieceKind.Fish, three.Created.Single().Piece.Kind);
+            Assert.AreEqual(5, three.Cleared.Count);
+            Assert.AreEqual(PieceKind.RocketV, four.Created.Single().Piece.Kind);
+            Assert.AreEqual(6, four.Cleared.Count);
+        }
+
+        [Test]
+        public void FishClearsItsNeighborsAndHelpsAnObjective()
+        {
+            var board = Board(new[] { "0123", "1230", "230#" }, new[] { "....", "....", "...c" });
+            var crate = new Objective(ObjectiveType.Crate, 1);
+            var session = new LevelSession(board, 5, new[] { crate });
+
+            board[1, 1].Piece.Kind = PieceKind.Fish;
+            var step = board.Detonate(P(1, 1));
+            session.Apply(step);
+
+            Assert.AreEqual(5, step.Cleared.Count);
+            Assert.AreEqual(P(3, 2), step.Blasts.Single().Targets.Single());
+            Assert.IsTrue(crate.IsDone);
+        }
+
+        [Test]
+        public void FishCombos()
+        {
+            var colors = new[] { "0123450", "1234501", "2345012", "3450123", "4501234", "5012345", "0123450" };
+
+            ClearStep Combo(PieceKind a, PieceKind b)
+            {
+                var board = Board(colors);
+                board.FishValue = p => p == P(0, 0) ? 1 : 0;
+                board[3, 3].Piece.Kind = a;
+                board[4, 3].Piece.Kind = b;
+                return board.Swap(P(4, 3), P(3, 3));
+            }
+
+            // Both power-ups and the three other neighbors, then what the fish do.
+            Assert.AreEqual(5 + 3, Combo(PieceKind.Fish, PieceKind.Fish).Cleared.Count);
+            Assert.AreEqual(5 + 7, Combo(PieceKind.Fish, PieceKind.RocketH).Cleared.Count);
+            Assert.AreEqual(5 + 4, Combo(PieceKind.Bomb, PieceKind.Fish).Cleared.Count); // in the corner.
+
+            var rainbow = Combo(PieceKind.Rainbow, PieceKind.Fish);
+            Assert.IsTrue(rainbow.Conversions.Count > 0 && rainbow.Conversions.All(c => c.Piece.Kind == PieceKind.Fish));
+        }
+
         // Plays whole games with every kind of cell, and checks that the board stays valid.
         [Test]
         public void RandomGamesStayValid()

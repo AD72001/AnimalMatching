@@ -10,6 +10,7 @@ namespace AnimalMatching.Core
         RocketV, // clears its column.
         Bomb,    // clears the 3x3 area around it.
         Rainbow, // clears every piece of one color. Has no color itself.
+        Fish,    // clears the cells next to it, then swims to a cell that helps the objectives.
     }
 
     // An animal on the board. Color is the index of the animal, NoColor for the rainbow piece.
@@ -74,14 +75,14 @@ namespace AnimalMatching.Core
         public float Delay;
     }
 
-    public enum BlastShape { Row, Column, Area, Rainbow }
+    public enum BlastShape { Row, Column, Area, Rainbow, Fish }
 
     public struct Blast
     {
         public BlastShape Shape;
         public Vector2Int Position;
         public int Radius;               // Area only.
-        public List<Vector2Int> Targets; // Rainbow only.
+        public List<Vector2Int> Targets; // Rainbow, and the one cell a Fish swims to.
         public float Delay;
     }
 

@@ -9,8 +9,6 @@ using UnityEngine.UI;
 // Runs a level from the start until it is won or lost.
 public sealed class GameScreen : MonoBehaviour
 {
-    private const int HammerPrice = 60;
-    private const int ShufflePrice = 40;
     private const int ExtraMovesPrice = 100;
     private const int ExtraMoves = 5;
 
@@ -23,9 +21,7 @@ public sealed class GameScreen : MonoBehaviour
 
     [Header("Buttons")]
     [SerializeField] private Button pauseButton;
-    [SerializeField] private Button hammerButton;
-    [SerializeField] private Button shuffleButton;
-    [SerializeField] private GameObject hammerActiveMark;
+    [SerializeField] private BoosterButton[] boosters;
 
     [Header("Start")]
     [SerializeField] private Popup introPopup;
@@ -52,6 +48,7 @@ public sealed class GameScreen : MonoBehaviour
     private LevelSession _session;
     private LevelData _level;
     private int _streak;
+    private BoosterButton _activeBooster; // waits until the player picks a cell.
     private bool _hasMoved;
     private bool _isOver;
 
@@ -67,12 +64,11 @@ public sealed class GameScreen : MonoBehaviour
         board.MoveUsed += OnMoveUsed;
         board.StepResolved += OnStepResolved;
         board.Settled += OnSettled;
-        board.TargetPicked += OnHammerUsed;
+        board.TargetPicked += OnTargetPicked;
 
         pauseButton.onClick.AddListener(Pause);
         resumeButton.onClick.AddListener(Resume);
-        hammerButton.onClick.AddListener(ToggleHammer);
-        shuffleButton.onClick.AddListener(UseShuffle);
+        foreach (var booster in boosters) booster.Clicked += UseBooster;
         extraMovesButton.onClick.AddListener(BuyExtraMoves);
         nextButton.onClick.AddListener(PlayNext);
         foreach (var button in restartButtons) button.onClick.AddListener(() => SceneFader.Load("GameScene"));
@@ -222,46 +218,68 @@ public sealed class GameScreen : MonoBehaviour
     {
         board.IsInputEnabled = isPlaying;
         pauseButton.interactable = isPlaying;
-        hammerButton.interactable = isPlaying;
-        shuffleButton.interactable = isPlaying;
+        foreach (var booster in boosters) booster.IsInteractable = isPlaying;
     }
 
     // ---------------------------------------------------------------- Boosters
 
-    private void ToggleHammer()
+    private void UseBooster(BoosterButton booster)
     {
         if (!board.IsReady) return;
 
-        if (!board.IsTargeting && SaveData.Coins < HammerPrice)
+        // Clicking the active booster again cancels it.
+        var isCanceled = booster == _activeBooster;
+        SetActiveBooster(null);
+        if (isCanceled) return;
+
+        if (SaveData.Coins < booster.Price)
         {
             ShowNotEnoughCoins();
             return;
         }
 
-        board.SetTargeting(!board.IsTargeting);
-        hammerActiveMark.SetActive(board.IsTargeting);
-        if (board.IsTargeting) effects.Message("PICK A TILE!", 0.6f);
-    }
-
-    private void OnHammerUsed()
-    {
-        SaveData.TrySpend(HammerPrice);
-        hammerActiveMark.SetActive(false);
-    }
-
-    private void UseShuffle()
-    {
-        if (!board.IsReady) return;
-
-        if (!SaveData.TrySpend(ShufflePrice))
+        switch (booster.Type)
         {
-            ShowNotEnoughCoins();
-            return;
+            case BoosterType.Fish:
+                SaveData.TrySpend(booster.Price);
+                board.PlayFish(booster.transform.position);
+                break;
+            case BoosterType.Shuffle:
+                SaveData.TrySpend(booster.Price);
+                board.PlayShuffle();
+                break;
+            default:
+                // Paid when the player picks a cell.
+                SetActiveBooster(booster);
+                effects.Message(PickMessageOf(booster.Type), 0.6f);
+                break;
         }
+    }
 
-        board.SetTargeting(false);
-        hammerActiveMark.SetActive(false);
-        board.PlayShuffle();
+    private static string PickMessageOf(BoosterType type)
+    {
+        switch (type)
+        {
+            case BoosterType.FreeSwap: return "SWAP ANY TWO!";
+            case BoosterType.Wand: return "PICK AN ANIMAL!";
+            default: return "PICK A TILE!";
+        }
+    }
+
+    private void SetActiveBooster(BoosterButton booster)
+    {
+        if (_activeBooster != null) _activeBooster.IsActive = false;
+        if (booster != null) booster.IsActive = true;
+
+        _activeBooster = booster;
+        board.SetTargeting(booster != null ? booster.Type : (BoosterType?)null);
+    }
+
+    private void OnTargetPicked()
+    {
+        SaveData.TrySpend(_activeBooster.Price);
+        _activeBooster.IsActive = false;
+        _activeBooster = null;
     }
 
     private void ShowNotEnoughCoins()

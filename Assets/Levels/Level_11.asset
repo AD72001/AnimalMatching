@@ -23,7 +23,7 @@ MonoBehaviour:
   - gggggggg
   - ........
   colorCount: 5
-  moves: 23
+  moves: 17
   objectives:
   - type: 3
     amount: 0
@@ -31,5 +31,5 @@ MonoBehaviour:
   - type: 2
     amount: 0
     animal: {fileID: 0}
-  starScores: a00f000034210000302a0000
+  starScores: a00f0000fc2100005c2b0000
   tip: The grass is behind the crates.

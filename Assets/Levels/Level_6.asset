@@ -24,10 +24,10 @@ MonoBehaviour:
   - ........
   - ........
   colorCount: 5
-  moves: 13
+  moves: 12
   objectives:
   - type: 3
     amount: 0
     animal: {fileID: 0}
-  starScores: c409000050140000201c0000
+  starScores: c409000044160000b01d0000
   tip: Match next to a crate to break it.

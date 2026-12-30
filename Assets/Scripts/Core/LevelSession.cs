@@ -58,6 +58,7 @@ namespace AnimalMatching.Core
             Board = board;
             MovesLeft = moves;
             Objectives = objectives;
+            Board.FishValue = FishValue;
         }
 
         public void UseMove() => MovesLeft--;
@@ -86,6 +87,35 @@ namespace AnimalMatching.Core
             }
 
             return best;
+        }
+
+        // The fish go to the cells that help the objectives most.
+        private int FishValue(Vector2Int p)
+        {
+            var cell = Board[p];
+            var isSpecial = cell.Piece != null && cell.Piece.IsSpecial;
+            var value = isSpecial ? -1 : 0; // leave the power-ups to the player.
+
+            foreach (var objective in Objectives)
+            {
+                if (objective.IsDone) continue;
+
+                switch (objective.Type)
+                {
+                    case ObjectiveType.Collect:
+                        if (!isSpecial && cell.Piece != null && cell.Piece.Color == objective.Color) value += 1;
+                        break;
+                    // Harder to reach than an animal.
+                    case ObjectiveType.Grass:
+                        if (cell.Grass > 0) value += 2;
+                        break;
+                    case ObjectiveType.Crate:
+                        if (cell.Crate > 0) value += 2;
+                        break;
+                }
+            }
+
+            return value;
         }
 
         private int ObjectiveValue(Move move)

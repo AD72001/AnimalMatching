@@ -24,7 +24,7 @@ MonoBehaviour:
   - ........
   - _......_
   colorCount: 5
-  moves: 20
+  moves: 18
   objectives:
   - type: 1
     amount: 26
@@ -32,5 +32,5 @@ MonoBehaviour:
   - type: 1
     amount: 26
     animal: {fileID: 11400000, guid: 2217bda84989cac4d94c7f13870c4950, type: 2}
-  starScores: a00f00003421000004290000
+  starScores: a00f000060220000a0280000
   tip: Match 5 in a row to get the rainbow pig. Swap it with any animal!

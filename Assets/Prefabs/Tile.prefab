@@ -258,6 +258,7 @@ MonoBehaviour:
   rocketMark: {fileID: 21300000, guid: d97334092efd02a48a957d936357b6e4, type: 3}
   bombMark: {fileID: 21300000, guid: 794d6d66456c0c0468c5c137f38a3a68, type: 3}
   rainbowMark: {fileID: 21300000, guid: 6e50091c62ef5594aacc58cbb1dd7fdc, type: 3}
+  fishMark: {fileID: 21300000, guid: a19ad9fb427206845a0d066926eeebce, type: 3}
 --- !u!1 &4812416267955084670
 GameObject:
   m_ObjectHideFlags: 0

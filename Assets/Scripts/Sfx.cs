@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-public enum SfxId { Button, Swap, Invalid, Match, Create, Rocket, Bomb, Rainbow, Crate, Land, Shuffle, Star, Victory, GameOver }
+public enum SfxId { Button, Swap, Invalid, Match, Create, Rocket, Bomb, Rainbow, Crate, Land, Shuffle, Star, Victory, GameOver, Fish, Hammer }
 
 // Plays sound effects. Lives in Resources/Sfx and is created on first use, so it survives scene changes.
 public sealed class Sfx : MonoBehaviour

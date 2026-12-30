@@ -16,6 +16,7 @@ public sealed class Tile : MonoBehaviour
     [SerializeField] private Sprite rocketMark;
     [SerializeField] private Sprite bombMark;
     [SerializeField] private Sprite rainbowMark;
+    [SerializeField] private Sprite fishMark;
 
     private RectTransform _rect;
 
@@ -58,6 +59,11 @@ public sealed class Tile : MonoBehaviour
                 overlay.sprite = rainbowMark;
                 Loop(overlay.transform.DOLocalRotate(new Vector3(0, 0, -360), 4, RotateMode.FastBeyond360)
                             .SetEase(Ease.Linear), LoopType.Restart);
+                break;
+            case PieceKind.Fish:
+                overlay.sprite = fishMark;
+                overlay.transform.localRotation = Quaternion.Euler(0, 0, -5);
+                Loop(overlay.transform.DOLocalRotate(new Vector3(0, 0, 5), 0.6f).SetEase(Ease.InOutSine), LoopType.Yoyo);
                 break;
         }
     }

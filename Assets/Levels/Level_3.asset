@@ -16,10 +16,10 @@ MonoBehaviour:
   height: 7
   layout: []
   colorCount: 4
-  moves: 13
+  moves: 11
   objectives:
   - type: 0
     amount: 6000
     animal: {fileID: 0}
-  starScores: 7017000004290000a4380000
+  starScores: 70170000182e0000543d0000
   tip: Match an L or a T shape to get a bomb.

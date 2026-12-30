@@ -18,6 +18,9 @@ public sealed class Board : MonoBehaviour
     private const float FrameWidth = 14;
     private const float SwapDuration = 0.18f;
     private const float HintDelay = 5;
+    private const int FishCount = 3;
+    private const float FishDuration = 0.75f;
+    private const float FishInterval = 0.12f;
 
     private static readonly string[] Praises = { "GOOD!", "GREAT!", "AMAZING!", "UNBELIEVABLE!" };
 
@@ -55,13 +58,13 @@ public sealed class Board : MonoBehaviour
     public event Action MoveUsed;
     public event Action<ClearStep> StepResolved;
     public event Action Settled; // everything has stopped after an action.
-    public event Action TargetPicked; // the hammer was used.
+    public event Action TargetPicked; // the booster that needed a target was used.
 
     // The player can only play while this is on.
     public bool IsInputEnabled { get; set; }
 
-    // While this is on, the next tap smashes a cell.
-    public bool IsTargeting { get; private set; }
+    // The booster that waits until the player picks a cell, or two neighbors for the free swap.
+    private BoosterType? _targeting;
 
     public bool IsReady => IsInputEnabled && !_isBusy;
 
@@ -190,17 +193,15 @@ public sealed class Board : MonoBehaviour
         var p = CellAt(position);
         if (!Model.Contains(p)) return;
 
-        if (IsTargeting)
+        if (_targeting == BoosterType.Hammer)
         {
-            if (Model[p].Piece == null && Model[p].Crate == 0) return;
-
-            IsTargeting = false;
-            TargetPicked?.Invoke();
-            StartCoroutine(SmashRoutine(p));
-            return;
+            if (Model[p].Piece != null || Model[p].Crate > 0) UseOnTarget(SmashRoutine(p));
         }
-
-        if (Model[p].Piece == null)
+        else if (_targeting == BoosterType.Wand)
+        {
+            if (Model.CanEnchant(p)) UseOnTarget(EnchantRoutine(p));
+        }
+        else if (Model[p].Piece == null)
         {
             Select(null);
         }
@@ -208,13 +209,13 @@ public sealed class Board : MonoBehaviour
         {
             // Tapping a power-up twice detonates it.
             Select(null);
-            if (Model[p].Piece.IsSpecial) StartCoroutine(DetonateRoutine(p));
+            if (Model[p].Piece.IsSpecial && !_targeting.HasValue) StartCoroutine(DetonateRoutine(p));
         }
         else if (_selected.HasValue && Model.CanSwap(_selected.Value, p))
         {
             var from = _selected.Value;
             Select(null);
-            StartCoroutine(SwapRoutine(from, p));
+            StartSwap(from, p);
         }
         else
         {
@@ -225,12 +226,26 @@ public sealed class Board : MonoBehaviour
     private void OnSwiped(Vector2 position, Vector2Int direction)
     {
         StopHint();
-        if (!IsReady || IsTargeting) return;
+        if (!IsReady || _targeting == BoosterType.Hammer || _targeting == BoosterType.Wand) return;
 
         Select(null);
 
         var p = CellAt(position);
-        if (Model.CanSwap(p, p + direction)) StartCoroutine(SwapRoutine(p, p + direction));
+        if (Model.CanSwap(p, p + direction)) StartSwap(p, p + direction);
+    }
+
+    private void StartSwap(Vector2Int a, Vector2Int b)
+    {
+        if (_targeting != BoosterType.FreeSwap) StartCoroutine(SwapRoutine(a, b));
+        else if (Model.CanFreeSwap(a, b)) UseOnTarget(FreeSwapRoutine(a, b));
+        else Sfx.Play(SfxId.Invalid);
+    }
+
+    private void UseOnTarget(IEnumerator routine)
+    {
+        _targeting = null;
+        TargetPicked?.Invoke();
+        StartCoroutine(routine);
     }
 
     private void Select(Vector2Int? p)
@@ -244,17 +259,18 @@ public sealed class Board : MonoBehaviour
 
     private Tile ViewAt(Vector2Int p) => _views[Model[p].Piece];
 
-    public void SetTargeting(bool isOn)
+    // The next pick of the player uses this booster. Null to play normally again.
+    public void SetTargeting(BoosterType? booster)
     {
         StopHint();
         Select(null);
-        IsTargeting = isOn;
+        _targeting = booster;
     }
 
     // Shows a possible move when the player doesn't do anything for some time.
     private void Update()
     {
-        if (!IsReady || IsTargeting || _selected.HasValue || _hint.HasValue)
+        if (!IsReady || _targeting.HasValue || _selected.HasValue || _hint.HasValue)
         {
             _idleTime = 0;
             return;
@@ -304,12 +320,16 @@ public sealed class Board : MonoBehaviour
             yield break;
         }
 
+        yield return AnimateSwap(viewA, viewB, a, b).WaitForCompletion();
+        yield return PlayMove(step);
+    }
+
+    private Tween AnimateSwap(Tile viewA, Tile viewB, Vector2Int a, Vector2Int b)
+    {
         Sfx.Play(SfxId.Swap);
         viewA.Rect.SetAsLastSibling(); // the piece that the player moves is on top.
         viewB.MoveTo(PositionOf(a), SwapDuration);
-        yield return viewA.MoveTo(PositionOf(b), SwapDuration).WaitForCompletion();
-
-        yield return PlayMove(step);
+        return viewA.MoveTo(PositionOf(b), SwapDuration);
     }
 
     private IEnumerator DetonateRoutine(Vector2Int p)
@@ -327,19 +347,71 @@ public sealed class Board : MonoBehaviour
         yield return Settle();
     }
 
-    // The hammer doesn't cost a move.
+    // ---------------------------------------------------------------- Boosters, they don't cost a move
+
     private IEnumerator SmashRoutine(Vector2Int p)
     {
         _isBusy = true;
         yield return effects.Hammer(WorldPositionOf(p)).WaitForCompletion();
+        Sfx.Play(SfxId.Hammer);
         yield return Resolve(Model.Smash(p));
+        yield return Settle();
+    }
+
+    private IEnumerator EnchantRoutine(Vector2Int p)
+    {
+        _isBusy = true;
+        yield return effects.Wand(WorldPositionOf(p)).WaitForCompletion();
+
+        ShowConversion(Model.Enchant(p));
+        effects.Flash(WorldPositionOf(p), 2.5f, Color.white);
+        Sfx.Play(SfxId.Create);
+        yield return new WaitForSeconds(0.3f);
+
+        yield return Settle();
+    }
+
+    private IEnumerator FreeSwapRoutine(Vector2Int a, Vector2Int b)
+    {
+        _isBusy = true;
+
+        var viewA = ViewAt(a);
+        var viewB = ViewAt(b);
+        var step = Model.FreeSwap(a, b);
+
+        effects.Sparkle(WorldPositionOf(a), 5);
+        effects.Sparkle(WorldPositionOf(b), 5);
+        yield return AnimateSwap(viewA, viewB, a, b).WaitForCompletion();
+
+        yield return Resolve(step);
+        yield return Settle();
+    }
+
+    // The fish start at the given world position.
+    public void PlayFish(Vector3 from)
+    {
+        SetTargeting(null);
+        StartCoroutine(FishRoutine(from));
+    }
+
+    private IEnumerator FishRoutine(Vector3 from)
+    {
+        _isBusy = true;
+
+        var targets = Model.FindFishTargets(FishCount);
+
+        Sfx.Play(SfxId.Fish);
+        for (var i = 0; i < targets.Count; i++) effects.Fish(from, WorldPositionOf(targets[i]), FishDuration, i * FishInterval);
+        yield return new WaitForSeconds(FishDuration);
+
+        // The cells are hit in the same rhythm as the fish arrive.
+        yield return Resolve(Model.HitAll(targets, FishInterval));
         yield return Settle();
     }
 
     public void PlayShuffle()
     {
-        StopHint();
-        Select(null);
+        SetTargeting(null);
         StartCoroutine(ShuffleBoosterRoutine());
     }
 
@@ -349,6 +421,8 @@ public sealed class Board : MonoBehaviour
         yield return ShuffleRoutine();
         yield return Settle();
     }
+
+    // ---------------------------------------------------------------- After an action
 
     private IEnumerator Settle()
     {
@@ -552,6 +626,11 @@ public sealed class Board : MonoBehaviour
             case BlastShape.Rainbow:
                 Sfx.Play(SfxId.Rainbow);
                 for (var i = 0; i < blast.Targets.Count; i++) effects.Bolt(position, WorldPositionOf(blast.Targets[i]), i);
+                break;
+            case BlastShape.Fish:
+                Sfx.Play(SfxId.Fish, UnityEngine.Random.Range(0.95f, 1.15f));
+                effects.Splash(position);
+                effects.Fish(position, WorldPositionOf(blast.Targets[0]), BoardModel.FishTime, 0);
                 break;
         }
     }

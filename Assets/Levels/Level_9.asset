@@ -23,10 +23,10 @@ MonoBehaviour:
   - ........
   - ........
   colorCount: 5
-  moves: 22
+  moves: 16
   objectives:
   - type: 2
     amount: 0
     animal: {fileID: 0}
-  starScores: c409000088130000c8190000
+  starScores: c40900005c120000e0150000
   tip: Mind the gap! Animals fall right through it.

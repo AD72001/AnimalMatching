@@ -23,10 +23,10 @@ MonoBehaviour:
   - .......
   - .......
   colorCount: 5
-  moves: 13
+  moves: 11
   objectives:
   - type: 2
     amount: 0
     animal: {fileID: 0}
-  starScores: d00700006810000070170000
-  tip: Clear animals on the grass to mow it.
+  starScores: d007000004100000e0150000
+  tip: Clear animals on the grass to mow it. A 2x2 square makes a helpful fish!

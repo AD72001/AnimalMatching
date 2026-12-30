@@ -23,7 +23,7 @@ MonoBehaviour:
   - ...gg...
   - ........
   colorCount: 5
-  moves: 18
+  moves: 16
   objectives:
   - type: 2
     amount: 0
@@ -31,5 +31,5 @@ MonoBehaviour:
   - type: 1
     amount: 24
     animal: {fileID: 11400000, guid: f1ed255272ad6c447a8410521ea18962, type: 2}
-  starScores: ac0d00004c1d000048260000
+  starScores: ac0d00006c20000010270000
   tip: Swap two power-ups with each other for a big combo!

@@ -16,7 +16,7 @@ MonoBehaviour:
   height: 7
   layout: []
   colorCount: 6
-  moves: 26
+  moves: 23
   objectives:
   - type: 1
     amount: 20
@@ -24,5 +24,5 @@ MonoBehaviour:
   - type: 1
     amount: 20
     animal: {fileID: 11400000, guid: 2217bda84989cac4d94c7f13870c4950, type: 2}
-  starScores: b80b0000e0150000901a0000
+  starScores: b80b00000c170000901a0000
   tip: Six animals now. Take your time!

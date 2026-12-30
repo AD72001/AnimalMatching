@@ -14,11 +14,13 @@ namespace AnimalMatching.Core
         public int RocketScore = 80;
         public int BombScore = 100;
         public int RainbowScore = 150;
+        public int FishScore = 60;
         public int CrateScore = 50;
         public int GrassScore = 30;
 
         private const float RocketCellDelay = 0.035f;
         private const float BombDelay = 0.06f;
+        public const float FishTime = 0.6f; // how long a fish swims.
 
         private static readonly Vector2Int[] Directions =
         {
@@ -34,6 +36,9 @@ namespace AnimalMatching.Core
 
         // Multiplies the score. 1 for the player's move, and one more for each match caused by falling pieces.
         public int Cascade { get; private set; }
+
+        // How much a hit on a cell helps, so the fish know where to go. Set by the level.
+        public Func<Vector2Int, int> FishValue { get; set; } = _ => 0;
 
         public Cell this[int x, int y] => _cells[x, y];
         public Cell this[Vector2Int p] => _cells[p.x, p.y];
@@ -87,6 +92,8 @@ namespace AnimalMatching.Core
                     yield return new Vector2Int(x, y);
         }
 
+        public IEnumerable<Vector2Int> PositionsInRandomOrder() => Positions().OrderBy(_ => _random.Next());
+
         public bool Contains(Vector2Int p) => p.x >= 0 && p.y >= 0 && p.x < Width && p.y < Height;
 
         private Piece PieceAt(int x, int y) => Contains(new Vector2Int(x, y)) ? _cells[x, y].Piece : null;
@@ -117,7 +124,8 @@ namespace AnimalMatching.Core
         // Only looks at the cells that are filled before p: 2 to the left, 2 to the top.
         private bool MakesMatch(Vector2Int p, int color) =>
             (ColorAt(p.x - 1, p.y) == color && ColorAt(p.x - 2, p.y) == color) ||
-            (ColorAt(p.x, p.y - 1) == color && ColorAt(p.x, p.y - 2) == color);
+            (ColorAt(p.x, p.y - 1) == color && ColorAt(p.x, p.y - 2) == color) ||
+            (ColorAt(p.x - 1, p.y) == color && ColorAt(p.x, p.y - 1) == color && ColorAt(p.x - 1, p.y - 1) == color);
 
         // Moves the normal pieces to random places until there is no match and a possible move. Power-ups stay.
         public void Shuffle()
@@ -189,26 +197,51 @@ namespace AnimalMatching.Core
             return HitOne(p);
         }
 
-        private ClearStep HitOne(Vector2Int p)
+        private ClearStep HitOne(Vector2Int p) => HitAll(new[] { p }, 0);
+
+        // The cells where a fish helps most, random ones if every cell is the same.
+        public List<Vector2Int> FindFishTargets(int count) =>
+            PositionsInRandomOrder().Where(p => this[p].Piece != null || this[p].Crate > 0)
+                                    .OrderByDescending(FishValue).Take(count).ToList();
+
+        // Hits these cells one after another, but nothing falls in between. Used by the fish booster.
+        public ClearStep HitAll(IReadOnlyList<Vector2Int> cells, float interval)
         {
             Cascade = 1;
 
             var resolver = new Resolver(this);
-            resolver.Hit(p, 0);
+            for (var i = 0; i < cells.Count; i++) resolver.Hit(cells[i], i * interval);
             return resolver.Finish();
+        }
+
+        // For the free swap booster. Two animals of the same kind would only waste it.
+        public bool CanFreeSwap(Vector2Int a, Vector2Int b) =>
+            CanSwap(a, b) && (this[a].Piece.IsSpecial || this[b].Piece.IsSpecial || this[a].Piece.Color != this[b].Piece.Color);
+
+        // Swaps the pieces even if that does nothing. In that case they stay swapped and the result is null.
+        public ClearStep FreeSwap(Vector2Int a, Vector2Int b)
+        {
+            var step = Swap(a, b);
+
+            if (step == null && CanSwap(a, b)) SwapPieces(a, b);
+
+            return step;
+        }
+
+        public bool CanEnchant(Vector2Int p) => Contains(p) && this[p].Piece != null && !this[p].Piece.IsSpecial;
+
+        // Turns an animal into the rainbow piece, for the wand booster.
+        public Conversion Enchant(Vector2Int p)
+        {
+            Convert(this[p].Piece, PieceKind.Rainbow);
+            return new Conversion { Piece = this[p].Piece, Position = p };
         }
 
         // Detonates every power-up at once, null if there is none. Used for the bonus at the end of a level.
         public ClearStep DetonateAll()
         {
             var specials = Positions().Where(p => this[p].Piece != null && this[p].Piece.IsSpecial).ToList();
-            if (specials.Count == 0) return null;
-
-            Cascade = 1;
-
-            var resolver = new Resolver(this);
-            for (var i = 0; i < specials.Count; i++) resolver.Hit(specials[i], i * 0.07f);
-            return resolver.Finish();
+            return specials.Count == 0 ? null : HitAll(specials, 0.07f);
         }
 
         // Turns random normal pieces into power-ups.
@@ -287,7 +320,20 @@ namespace AnimalMatching.Core
             if (horizontal >= 5 || vertical >= 5) return 500;
             if (horizontal >= 3 && vertical >= 3) return 350;
             if (horizontal == 4 || vertical == 4) return 250;
+            if (IsInSquare(p)) return 180;
             return horizontal == 3 || vertical == 3 ? 100 : 0;
+        }
+
+        private bool IsInSquare(Vector2Int p) =>
+            IsSquare(p) || IsSquare(p + Vector2Int.left) || IsSquare(p - Vector2Int.up) || IsSquare(p - Vector2Int.one);
+
+        // True if this cell is the top left of 2x2 pieces with the same color.
+        private bool IsSquare(Vector2Int p)
+        {
+            var color = ColorAt(p.x, p.y);
+
+            return color != Piece.NoColor && ColorAt(p.x + 1, p.y) == color &&
+                   ColorAt(p.x, p.y + 1) == color && ColorAt(p.x + 1, p.y + 1) == color;
         }
 
         private int CountSame(Vector2Int p, Vector2Int direction)
@@ -308,12 +354,13 @@ namespace AnimalMatching.Core
         {
             public int Color;
             public bool IsHorizontal;
+            public bool IsSquare; // 2x2 instead of a line.
             public List<Vector2Int> Cells;
         }
 
         public bool HasMatch() => FindRuns().Count > 0;
 
-        // Every line of three or more pieces with the same color.
+        // Every line of three or more pieces with the same color, and every 2x2 square.
         private List<Run> FindRuns()
         {
             var runs = new List<Run>();
@@ -324,6 +371,16 @@ namespace AnimalMatching.Core
 
                 AddRun(runs, p, Vector2Int.right);
                 AddRun(runs, p, Vector2Int.up);
+
+                if (IsSquare(p))
+                {
+                    runs.Add(new Run
+                    {
+                        Color = ColorAt(p.x, p.y),
+                        IsSquare = true,
+                        Cells = new List<Vector2Int> { p, p + Vector2Int.right, p + Vector2Int.up, p + Vector2Int.one }
+                    });
+                }
             }
 
             return runs;
@@ -347,7 +404,7 @@ namespace AnimalMatching.Core
             });
         }
 
-        // Runs that cross each other are one group: L, T and cross shapes.
+        // Runs that share a cell are one group: L, T and cross shapes, or a square with a line.
         private static List<List<Run>> GroupRuns(List<Run> runs)
         {
             var groups = new List<List<Run>>();
@@ -410,11 +467,13 @@ namespace AnimalMatching.Core
 
         private static bool TryGetReward(List<Run> group, out PieceKind kind)
         {
-            var longest = group.OrderByDescending(run => run.Cells.Count).First();
+            var lines = group.Where(run => !run.IsSquare).OrderByDescending(run => run.Cells.Count).ToList();
+            var length = lines.Count > 0 ? lines[0].Cells.Count : 0;
 
-            if (longest.Cells.Count >= 5) kind = PieceKind.Rainbow;
-            else if (group.Any(run => run.IsHorizontal) && group.Any(run => !run.IsHorizontal)) kind = PieceKind.Bomb;
-            else if (longest.Cells.Count == 4) kind = longest.IsHorizontal ? PieceKind.RocketV : PieceKind.RocketH;
+            if (length >= 5) kind = PieceKind.Rainbow;
+            else if (lines.Any(run => run.IsHorizontal) && lines.Any(run => !run.IsHorizontal)) kind = PieceKind.Bomb;
+            else if (length == 4) kind = lines[0].IsHorizontal ? PieceKind.RocketV : PieceKind.RocketH;
+            else if (lines.Count < group.Count) kind = PieceKind.Fish;
             else kind = PieceKind.Normal;
 
             return kind != PieceKind.Normal;
@@ -463,6 +522,22 @@ namespace AnimalMatching.Core
                 if (partner.IsSpecial) resolver.ConvertColor(rainbowPosition, partner);
                 else resolver.HitColor(rainbowPosition, partner.Color, 0);
             }
+            else if (moved.Kind == PieceKind.Fish || other.Kind == PieceKind.Fish)
+            {
+                resolver.Consume(a);
+                resolver.Consume(b);
+                resolver.HitNeighbors(b, 0);
+
+                // Two fish call a third one, otherwise the fish takes the other power-up along.
+                if (moved.Kind == other.Kind)
+                {
+                    for (var i = 0; i < 3; i++) resolver.LaunchFish(b, PieceKind.Normal, i * 0.1f);
+                }
+                else
+                {
+                    resolver.LaunchFish(b, moved.Kind == PieceKind.Fish ? other.Kind : moved.Kind, 0);
+                }
+            }
             else
             {
                 var bombs = (moved.Kind == PieceKind.Bomb ? 1 : 0) + (other.Kind == PieceKind.Bomb ? 1 : 0);
@@ -497,15 +572,26 @@ namespace AnimalMatching.Core
             private readonly HashSet<Vector2Int> _hitGrass = new HashSet<Vector2Int>();
             private readonly Queue<(Piece Piece, Vector2Int Position, float Delay)> _triggered =
                 new Queue<(Piece, Vector2Int, float)>();
+            private readonly Queue<(Vector2Int From, PieceKind Cargo, float Delay)> _fish =
+                new Queue<(Vector2Int, PieceKind, float)>();
 
             public Resolver(BoardModel board) => _board = board;
 
             public ClearStep Finish(List<CreatedPiece> created = null)
             {
-                while (_triggered.Count > 0)
+                while (_triggered.Count > 0 || _fish.Count > 0)
                 {
-                    var (piece, position, delay) = _triggered.Dequeue();
-                    Trigger(piece, position, delay);
+                    // The fish choose last, so they don't go to a cell that is hit by something else anyway.
+                    if (_triggered.Count > 0)
+                    {
+                        var (piece, position, delay) = _triggered.Dequeue();
+                        Trigger(piece, position, delay);
+                    }
+                    else
+                    {
+                        var (from, cargo, delay) = _fish.Dequeue();
+                        Swim(from, cargo, delay);
+                    }
                 }
 
                 if (created != null)
@@ -529,6 +615,38 @@ namespace AnimalMatching.Core
                     case PieceKind.RocketV: HitColumn(p, delay); break;
                     case PieceKind.Bomb: HitArea(p, 1, delay + BombDelay); break;
                     case PieceKind.Rainbow: HitColor(p, _board.MostCommonColor(), delay); break;
+                    case PieceKind.Fish:
+                        HitNeighbors(p, delay);
+                        LaunchFish(p, PieceKind.Normal, delay);
+                        break;
+                }
+            }
+
+            public void HitNeighbors(Vector2Int p, float delay)
+            {
+                foreach (var direction in Directions) Hit(p + direction, delay);
+            }
+
+            // The cargo is a power-up that goes off where the fish arrives, Normal if there is none.
+            public void LaunchFish(Vector2Int from, PieceKind cargo, float delay) => _fish.Enqueue((from, cargo, delay));
+
+            private void Swim(Vector2Int from, PieceKind cargo, float delay)
+            {
+                // A crate can't be hit twice in one step.
+                var targets = _board.FindFishTargets(int.MaxValue).Where(p => !_hitCrates.Contains(p)).Take(1).ToList();
+                if (targets.Count == 0) return;
+
+                var target = targets[0];
+                var arrival = delay + FishTime;
+
+                _step.Blasts.Add(new Blast { Shape = BlastShape.Fish, Position = from, Targets = targets, Delay = delay });
+
+                switch (cargo)
+                {
+                    case PieceKind.RocketH: HitRow(target, arrival); break;
+                    case PieceKind.RocketV: HitColumn(target, arrival); break;
+                    case PieceKind.Bomb: HitArea(target, 1, arrival); break;
+                    default: Hit(target, arrival); break;
                 }
             }
 
@@ -659,7 +777,7 @@ namespace AnimalMatching.Core
             public void ConvertColor(Vector2Int from, Piece partner)
             {
                 var targets = _board.PositionsOfColor(partner.Color);
-                var isRocket = partner.Kind != PieceKind.Bomb;
+                var isRocket = partner.Kind == PieceKind.RocketH || partner.Kind == PieceKind.RocketV;
 
                 _step.Blasts.Add(new Blast { Shape = BlastShape.Rainbow, Position = from, Targets = targets });
 
@@ -668,7 +786,7 @@ namespace AnimalMatching.Core
                     var piece = _board[p].Piece;
                     if (piece.IsSpecial) continue;
 
-                    Convert(piece, isRocket ? _board.RandomRocket() : PieceKind.Bomb);
+                    Convert(piece, isRocket ? _board.RandomRocket() : partner.Kind);
                     _step.Conversions.Add(new Conversion { Piece = piece, Position = p, Delay = 0.3f });
                 }
 
@@ -684,6 +802,7 @@ namespace AnimalMatching.Core
                 case PieceKind.RocketV: return RocketScore;
                 case PieceKind.Bomb: return BombScore;
                 case PieceKind.Rainbow: return RainbowScore;
+                case PieceKind.Fish: return FishScore;
                 default: return PieceScore;
             }
         }

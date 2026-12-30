@@ -24,7 +24,7 @@ MonoBehaviour:
   - ........
   - _......_
   colorCount: 5
-  moves: 20
+  moves: 18
   objectives:
   - type: 3
     amount: 0
@@ -32,5 +32,5 @@ MonoBehaviour:
   - type: 1
     amount: 25
     animal: {fileID: 11400000, guid: 2c83ee103b6c10949930c3bf3dbee9f9, type: 2}
-  starScores: ac0d0000401f000004290000
+  starScores: ac0d00006022000068290000
   tip: Reinforced crates need two hits.

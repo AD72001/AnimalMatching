@@ -55,8 +55,8 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: cb2f4007b9efe9d4c87bc040c50d8aa6, type: 3}
     volume: 0.5
   - id: 3
-    clip: {fileID: 8300000, guid: c8aefbb9f0986ad4f906129dea03e956, type: 3}
-    volume: 0.8
+    clip: {fileID: 8300000, guid: f08748050b65c314286188418fb8b199, type: 3}
+    volume: 0.65
   - id: 4
     clip: {fileID: 8300000, guid: 38d67148453404942a2627013207e885, type: 3}
     volume: 0.5
@@ -65,10 +65,10 @@ MonoBehaviour:
     volume: 0.45
   - id: 6
     clip: {fileID: 8300000, guid: 68ecf3cdb59d24444a35861b6670da8a, type: 3}
-    volume: 0.75
+    volume: 0.65
   - id: 7
     clip: {fileID: 8300000, guid: 5cb82ae109e87b14a9c8385a68b3e03d, type: 3}
-    volume: 0.5
+    volume: 0.6
   - id: 8
     clip: {fileID: 8300000, guid: 2c93d7619e5aa804da972a1aa3d451b5, type: 3}
     volume: 0.6
@@ -87,3 +87,9 @@ MonoBehaviour:
   - id: 13
     clip: {fileID: 8300000, guid: e5e77c8e1aa089240bfd497879646335, type: 3}
     volume: 0.7
+  - id: 14
+    clip: {fileID: 8300000, guid: 3f49965d047359641aca8777c256247b, type: 3}
+    volume: 0.6
+  - id: 15
+    clip: {fileID: 8300000, guid: 1a97b6da129269d469524a0fa520be3d, type: 3}
+    volume: 0.85

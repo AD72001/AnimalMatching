@@ -16,10 +16,10 @@ MonoBehaviour:
   height: 7
   layout: []
   colorCount: 4
-  moves: 13
+  moves: 11
   objectives:
   - type: 1
     amount: 20
     animal: {fileID: 11400000, guid: f1ed255272ad6c447a8410521ea18962, type: 2}
-  starScores: b80b0000401f0000d4300000
+  starScores: b80b0000d827000078370000
   tip: Swipe an animal to match 3 in a row.

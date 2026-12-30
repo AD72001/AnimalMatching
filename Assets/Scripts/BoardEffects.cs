@@ -20,7 +20,10 @@ public sealed class BoardEffects : MonoBehaviour
     [SerializeField] private Sprite glow;
     [SerializeField] private Sprite line;
     [SerializeField] private Sprite hammer;
+    [SerializeField] private Sprite wand;
+    [SerializeField] private Sprite fish; // looks to the right.
 
+    private static readonly Color Water = new Color(0.45f, 0.85f, 1f);
     private static readonly Color Gold = new Color(1f, 0.79f, 0f);
 
     private static readonly Color[] Rainbow =
@@ -77,6 +80,8 @@ public sealed class BoardEffects : MonoBehaviour
 
     public void Burst(Vector3 worldPosition, Color color, int count = 9) =>
         shards.Emit(Local(worldPosition), color, count, CellSize * 6, CellSize * 0.32f);
+
+    public void Splash(Vector3 worldPosition) => Burst(worldPosition, Water, 10);
 
     public void Sparkle(Vector3 worldPosition, int count = 8) =>
         sparkles.Emit(Local(worldPosition), Gold, count, CellSize * 5, CellSize * 0.4f);
@@ -152,9 +157,13 @@ public sealed class BoardEffects : MonoBehaviour
         DOVirtual.DelayedCall(0.14f, () => Flash(to, 1.8f, color)).SetLink(gameObject);
     }
 
-    public Tween Hammer(Vector3 worldPosition)
+    public Tween Hammer(Vector3 worldPosition) => Swing(hammer, worldPosition);
+    public Tween Wand(Vector3 worldPosition) => Swing(wand, worldPosition);
+
+    // Ends when the tool hits the cell.
+    private Tween Swing(Sprite tool, Vector3 worldPosition)
     {
-        var image = Take(hammer, worldPosition, Vector2.one * (CellSize * 1.5f), Color.white);
+        var image = Take(tool, worldPosition, Vector2.one * (CellSize * 1.5f), Color.white);
         var rect = image.rectTransform;
 
         rect.anchoredPosition += new Vector2(0.55f, 0.5f) * CellSize;
@@ -166,6 +175,38 @@ public sealed class BoardEffects : MonoBehaviour
 
         Animate(image).AppendInterval(0.3f).Append(image.DOFade(0, 0.15f));
         return swing;
+    }
+
+    // A fish that swims in a curve and disappears at its target.
+    public Tween Fish(Vector3 from, Vector3 to, float duration, float delay)
+    {
+        var image = Take(fish, from, Vector2.one * (CellSize * 1.1f), Color.white);
+        var rect = image.rectTransform;
+        var start = rect.anchoredPosition;
+        var end = Local(to);
+        var side = Vector2.Perpendicular(end - start).normalized * (UnityEngine.Random.Range(0.8f, 1.8f) * CellSize);
+
+        if (UnityEngine.Random.value < 0.5f) side = -side;
+
+        Vector2 PositionAt(float t) =>
+            Vector2.Lerp(start, end, t) + side * (Mathf.Sin(t * Mathf.PI) + 0.15f * Mathf.Sin(t * Mathf.PI * 6) * (1 - t));
+
+        void Swim(float t)
+        {
+            var direction = PositionAt(t + 0.02f) - PositionAt(t);
+
+            rect.anchoredPosition = PositionAt(t);
+            rect.localRotation = Quaternion.Euler(0, 0, Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg);
+            rect.localScale = new Vector3(1, direction.x < 0 ? -1 : 1, 1); // never upside down.
+        }
+
+        image.enabled = false;
+
+        return Animate(image)
+            .AppendInterval(delay)
+            .AppendCallback(() => image.enabled = true)
+            .Append(DOVirtual.Float(0, 1, duration, Swim).SetEase(Ease.InOutSine))
+            .AppendCallback(() => Splash(to));
     }
 
     // An icon that flies to the objective it counts for.

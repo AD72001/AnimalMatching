@@ -16,7 +16,7 @@ MonoBehaviour:
   height: 7
   layout: []
   colorCount: 4
-  moves: 13
+  moves: 11
   objectives:
   - type: 1
     amount: 24
@@ -24,5 +24,5 @@ MonoBehaviour:
   - type: 1
     amount: 24
     animal: {fileID: 11400000, guid: cf86ba3d22ca1854299cc7eb36904ba6, type: 2}
-  starScores: ac0d000028230000bc340000
+  starScores: ac0d0000e02e000074400000
   tip: Match 4 in a row to get a rocket. Double tap it to launch!
